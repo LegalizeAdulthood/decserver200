@@ -1,0 +1,60 @@
+% introduction.tex - chapter: introduction
+
+\chapter{Introduction}
+
+The DECserver~200 is an Ethernet terminal server that Digital Equipment Corporation sold from
+about 1986.  It connects eight asynchronous terminals, printers or modems to the host computers
+of a local area network with DEC's Local Area Transport protocol (LAT).  It has no disk: at
+power-up a small boot ROM tests the hardware and loads the operating software over the Ethernet
+from a load host, using the DECnet Maintenance Operation Protocol (MOP).  The same main board,
+with a jumper changed, is the DECrouter~200.
+
+This report describes the design of the unit and of its firmware as the Large Scale Systems
+Museum has reconstructed them.  The starting point was three files: the two EPROMs of the boot
+ROM (273E5 and 272E5) and the system image \code{PR0801ENG.SYS}, which identifies itself as
+``DECserver 200 Terminal Server V3.3A (BL40) -- LAT V5.1''.  Both were disassembled into
+commented assembly language sources that assemble back to the original images byte for byte.
+The hardware was first inferred from what the firmware does, and then checked against two sets
+of DEC engineering drawings (MP01827, October 1987, and MP01828, July 1986).  Finally a DEC
+design document of 1983, the specification of the ``POSEIDON'' terminal server software, was
+compared with what shipped.
+
+\section{What this report covers}
+
+\begin{itemize}
+\item Chapter~\ref{ch:hardware} describes the hardware: the memory map, the processor and clocks,
+  memory, the serial ports, the interrupt system, the watchdog, the modem control logic, the
+  Ethernet controller, the board variants and revisions.
+\item Chapters~\ref{ch:bootrom} and~\ref{ch:mop} describe the boot ROM: its self tests, its
+  parameter block, its console and debugger, and the MOP load and dump sequences.
+\item Chapters~\ref{ch:system} to~\ref{ch:parameters} describe the system image: its executive,
+  its LAT implementation, the serial port drivers and modem control, the command interface and
+  the parameters kept in nonvolatile memory.
+\item Chapter~\ref{ch:poseidon} compares the 1983 design specification with the shipped software.
+\item Chapter~\ref{ch:method} describes how the reconstruction was done and how it is verified.
+\item Chapter~\ref{ch:sdk} shows how to write programs in C that a DECserver~200 loads and runs in
+  place of its own software, and Chapter~\ref{ch:simulator} assesses a simulator of the unit.
+\item Chapter~\ref{ch:open} lists what is still unknown.
+\end{itemize}
+
+\section{Sources and certainty}
+
+Everything here comes from four kinds of evidence: the code itself, which shows what the
+firmware does; the engineering drawings, which show how the hardware is built; the design
+specification, which shows what was intended in 1983; and inference.  Statements that rest on
+inference alone are marked ``(inferred)''.  The original firmware has been run in the simulator of
+Chapter~\ref{ch:simulator} on a real network, where a real MOP server loaded it and it served
+LAT sessions to a real PDP-11 running RSX-11M-PLUS V4.6, a real VAX running Ultrix-32 V4.5, and
+an Itanium system running OpenVMS V8.4; nothing else in this report has yet been checked against
+a running unit or a network capture.
+
+The commented sources are \code{src/bootrom.s} and \code{src/pr0801eng.s} in the project; they
+carry far more detail than this report, routine by routine.  Addresses in this report are those
+of the sources: \code{0x18}\ldots{} in the boot ROM, below \code{0x31000} in the system image.
+
+\section{Conventions}
+
+Numbers written \code{0x}\ldots{} are hexadecimal.  Signal names from the drawings are set as
+\sig{RAM\_ENA\_L}; a name ending in \sig{L} is active low.  ``Port~$p$'' means serial port $p$, 1 to
+8, as labeled on the unit.  An NVRAM ``byte offset'' $n$ is EEPROM byte $n$, at address
+\code{0x80001}${}+2n$.

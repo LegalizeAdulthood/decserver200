@@ -1,0 +1,101 @@
+% starting.tex - ds200sim manual: a first run, the console, stopping
+
+\chapter{Getting Started}
+\label{ch:starting}
+
+\section{A first run}
+
+From the top of the project tree:
+
+\begin{lstlisting}
+build/ds200sim --network mop --nvram ds200.nvram
+\end{lstlisting}
+
+\opt{network mop} connects the simulated Ethernet to the MOP load host built into the
+simulator, which serves \code{images/PR0801ENG.SYS}; \opt{nvram ds200.nvram} keeps the unit's
+nonvolatile memory in a file, so that its settings survive from one run to the next.  The
+console port is on the terminal.  The boot ROM runs its self tests and then prints
+
+\begin{lstlisting}
+Local -901- Initializing DECserver "08-00-2B-1D-20-01" -- ROM BL18, H/W Rev A.A
+Local -902- Waiting for image load
+Local -903- Loading from host "AA-00-04-00-FE-FD"
+Local -904- Image load complete
+\end{lstlisting}
+
+and the system image starts.  Press RETURN, twice, because the port is set to autobaud; answer
+\code{Enter username>} with any name, and the \code{Local>} prompt appears.  The local commands
+work as on a real unit.  To stop the simulator, type CTRL-] and then \code{q}.
+
+\section{The first run with a new NVRAM file}
+
+When the NVRAM file does not exist yet (or is all 0xff bytes, as an erased part is), the
+simulator treats the NVRAM as a part fresh from the factory and says so:
+
+\begin{lstlisting}
+ds200sim: the NVRAM is erased: holding the reset switch at power-up
+  to load the factory defaults
+\end{lstlisting}
+
+It holds the reset switch at power-up, and the boot ROM writes the factory default settings,
+one byte every 10~ms, as a real unit does.  This first run takes about 20 simulated seconds
+longer than later ones.  Without \opt{nvram}, every run starts this way, and the settings are
+lost when the simulator stops.  Chapter~\ref{ch:nvram} describes the file.
+
+\section{The console and the escape character}
+\label{sec:escape}
+
+The console port is the port that the unit's NVRAM names as its console (port~1 with the
+factory settings).  By default it is connected to the simulator's standard input and output.
+When standard input is a terminal, the simulator puts the terminal in raw mode for as long as
+it runs and restores it when it stops (a SIGKILL, which cannot be caught, leaves the terminal
+raw; \code{stty sane} repairs it).  It says so when it starts:
+
+\begin{lstlisting}
+ds200sim: console on this terminal; CTRL-] then q quits
+\end{lstlisting}
+
+In raw mode every key goes to the simulated port, CTRL-C and CTRL-Z included; they do not
+stop or suspend the simulator.  One character, CTRL-] (the ASCII group separator, 0x1d), is the
+simulator's escape character:
+
+\begin{tabularx}{\textwidth}{@{}lL@{}}
+\toprule
+Typed & Effect \\
+\midrule
+CTRL-] then \code{q} (or \code{Q}) & Stops the simulator (exit status 0). \\
+CTRL-] then CTRL-] & Sends one CTRL-] to the port. \\
+CTRL-] then any other character & Both characters are discarded. \\
+\bottomrule
+\end{tabularx}
+
+The escape character is recognized on the standard input backend only, whether standard input
+is a terminal or a pipe; on the other backends every character goes to the port.
+
+\section{Speed and real time}
+\label{sec:speed}
+
+Unless told otherwise, the simulator runs as fast as the host allows, typically 20 to 30 times
+faster than a real unit.  The firmware cannot tell: all its timing comes from the simulated
+clocks.  This is convenient for testing (the self tests, which take about 12 seconds on a real
+unit, pass in well under a second), but it makes the unit's timeouts expire quickly in wall-clock
+terms.
+
+\opt{realtime} keeps simulated time to the wall clock.  Use it for interactive sessions, with a
+real network (where the unit's MOP timers would otherwise expire before a real host can
+answer), and with the serial device backend (Section~\ref{sec:serial}).
+
+\section{Stopping}
+
+The simulator stops, closing its files and restoring the terminal, when:
+
+\begin{itemize}
+\item CTRL-] then \code{q} is typed on a standard input console;
+\item it receives SIGINT or SIGTERM (for example \code{kill}, or CTRL-C typed in a terminal
+  that is not its console);
+\item the time limit given with \opt{cycles} or \opt{seconds} is reached;
+\item the boot ROM halts in one of its failure loops, unless \opt{keep-running} is given
+  (Section~\ref{sec:halts}).
+\end{itemize}
+
+Its exit status tells which (Section~\ref{sec:exit-status}).

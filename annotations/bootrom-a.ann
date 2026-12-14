@@ -1,0 +1,1658 @@
+#
+#  bootrom-a.ann - annotations for the boot ROM, 0x180000-0x1830f6: the
+#  reset code, the self-test dispatcher, the self tests and their helpers
+#
+# Copyright (c) 2026 Large Scale Systems Museum
+# By Dave McGuire <mcguire@lssmuseum.org>
+#
+
+# RAM used by the self tests.
+equ saved_port_area 6000 copy of 0x8000-0x9fff saved by duart_init
+equ port_tx_buffers 8100 port test transmit data, 0x100 per port
+equ port_rx_buffers 8900 port test (char, status) pairs, 0x200 per port
+equ parity_test_word 9912 RAM word used by the parity test
+equ enet_station_addr 9964 station address, in LANCE (byte swapped) order
+equ mcast_test_addr 996a multicast destination of the filter test
+equ loopback_frame 9970 frame sent by the external loopback test
+equ test_lance_errors a05c LANCE control block +0x5c: error bits
+equ test_lance_init_block a100 LANCE initialization block
+equ test_lance_tx_ring a200 LANCE transmit descriptor ring
+equ test_lance_rx_ring aa00 LANCE receive descriptor ring
+equ test_lance_buffers b200 LANCE frame buffers
+equ nvram_errlog_test 8014b NVRAM 0x14a: test number of the logged failure
+equ nvram_defaults_marker 80167 NVRAM 0x166: 0xaa when the defaults are valid
+
+# --------------------------------------------------------------------------
+# Exception stubs and hang loops.
+
+note 180024
+| Address error handler: forces the control latch to 0x04 (the watchdog
+| inhibit, probably), turns the self-test LED (DUART3 OP3) off and hangs.
+eol 180024 latch: only bit 2 (watchdog inhibit?)
+eol 18002c DUART3 OP3 pin high: LED off
+note 180036
+| Illegal instruction handler: the same as the address error handler.
+eol 180036 latch: only bit 2 (watchdog inhibit?)
+eol 18003e DUART3 OP3 pin high: LED off
+label 180048 hang_cpu_failed
+eol 180048 the reset-time CPU register test failed
+note 18004a
+| Handler of the remaining early vectors (zero divide, CHK, TRAPV,
+| privilege violation): the same as the address error handler.
+eol 18004a latch: only bit 2 (watchdog inhibit?)
+eol 180052 DUART3 OP3 pin high: LED off
+label 18005c hang_after_failure
+eol 18005c a self test failed; the NVRAM holds the log
+label 18005e hang_logged_error
+eol 18005e manufacturing mode with an old error logged
+entry 180060
+entry 180062
+eol 180060 unused hang loop
+eol 180062 unused hang loop
+
+# --------------------------------------------------------------------------
+# Reset and power-up.
+
+note 180064
+| The reset entry (the reset vector).  The CPU already runs at the ROM's
+| own address 0x18xxxx, where the vector points.  The comparison of a5
+| with the constant it was just loaded with always succeeds (both are
+| absolute); it only proves that the most basic instructions work.  The
+| code then runs self test 01 (CPU registers) without a stack, returning
+| to 0x180078 through a5.
+eol 180072 test 01, returns to powerup through a5
+label 180078 powerup
+note 180078
+| The power-up path, entered from test 01 with Z set if the CPU register
+| test passed.  It sets d7 bit 31 (power-up), and bit 30 if DUART2 IP4 is
+| low (manufacturing mode, MFG_MODE_L from the manufacturing connector
+| J2: the self tests loop and recorded warnings become fatal).  It writes 0x26 to the control
+| latch, lights the LED and samples DUART0 IP4 for about half a second;
+| if the input is ever low (the reset switch, RESET_SW_L on connector
+| J3, held down),
+| d7 bit 26 requests that the NVRAM be reset to the factory defaults
+| (test 15).
+|
+| In manufacturing mode, if the reset switch was not pressed and the NVRAM log
+| holds a failed test number, the tests are not run: the code maps RAM at
+| 0, points vectors 3-6 to the unexpected-exception handler, sets up the
+| DUARTs and hangs with interrupts enabled, leaving the logged failure
+| for inspection.  Otherwise it runs the self tests.
+eol 180078 test 01 failed
+eol 18007a no test running: test number 0x3f
+eol 180082 d7 bit 31: power-up
+eol 18008c DUART2 IP4: manufacturing mode if low
+eol 180092 d7 bit 30: manufacturing mode
+eol 180096 latch: LED select 1, RESET_DIS_H, SET_LED
+eol 1800a6 DUART3 OP3 pin low: LED on
+eol 1800ac about 0.5 s of samples
+eol 1800b8 d1 bit 4 stays set only if IP4 never low
+eol 1800be clear latch bits 1 and 5
+eol 1800ce LED off
+eol 1800d2 DUART0 IP4 low at any time (reset switch?)
+eol 1800d8 d7 bit 26: restore NVRAM defaults
+eol 1800dc not manufacturing mode: run the tests
+eol 1800e4 reset switch pressed: run the tests
+eol 1800ec no failure logged: run the tests
+eol 1800f6 DUART3 OP2: RAM at address 0
+eol 1800fe vectors 3-6 (address error .. CHK)
+label 18011c selftest_restart
+note 18011c
+| The restart path, entered from the bus error handler and from the rest
+| of the ROM (and probably from the system image) to run the self tests
+| again without a power cycle.  It sets d7 bit 29 (restart), writes 0x04
+| to the control latch (RESET_DIS_H, the watchdog reset inhibit), turns the LED off,
+| reads the modem status registers and the DUART input ports to clear
+| any pending change, stops the LANCE, resets the receiver and
+| transmitter of all eight serial channels and clears the output port
+| configuration of the four DUARTs.  The loops that read the first 0x204
+| bytes of RAM refresh the DRAM (256 rows), since the refresh interrupt
+| is masked here; they also serve as delays.
+eol 18011c all interrupts masked
+eol 180124 refresh/delay: reads 0x81 longs
+eol 180134 d7 bit 29: restart
+eol 18013e latch bit 2: RESET_DIS_H, watchdog inhibit
+eol 18014e DUART3 OP3 pin high: LED off
+eol 18015a read each modem status register twice
+eol 180182 RAP = CSR0
+eol 180188 CSR0 = STOP
+eol 180198 CR: reset transmitter
+eol 18019e CR: reset receiver
+eol 1801a4 CR: reset error status, disable Tx and Rx
+eol 1801aa next channel (A, B, A, ...)
+eol 1801b4 OPCR = 0: all outputs from the OPR
+eol 1801cc delay
+label 1801da selftest_dispatch
+note 1801da
+| The self-test dispatcher.  It walks selftest_table with a4 pointing at
+| the current entry, clearing the status bits in d6 first.  Each entry's
+| low 24 bits are the routine's address; if bit 30 is set the routine is
+| run from the copy of the ROM at 0x2000 (made by test 10), and if bit 31
+| is set it is entered with a jmp and a5 = the return address, otherwise
+| it is called with jsr.  A test returns d0 = 0 if it passed; any other
+| value goes to selftest_failed.  After the last test,
+| selftest_end_of_pass decides whether to run the tests again; if not,
+| d6 (less bit 19) is stored in the parameter block at +0x4a, the stack
+| is set 0x1f00 bytes below the parameter block, and the code jumps to
+| the boot main program.
+eol 1801e0 d6: status bits for the system image
+eol 1801e6 d1 = routine address (low 24 bits)
+eol 1801ea bit 30: run from the RAM copy
+eol 1801fe bit 31: stackless, returns via a5
+eol 180212 failure: log it and hang
+eol 180224 repeat the self tests
+eol 18022a a0 = parameter block
+eol 18022c bit 19 (NVRAM checksum) is internal
+eol 180230 parameter block +0x4a: test status bits
+eol 180234 stack below the parameter block
+eol 18023c boot main program
+func 180242 selftest_end_of_pass
+note 180242
+| Called after each pass of the self tests.  Returns d0 = 1 (Z clear) to
+| run the tests again, d0 = 0 to boot.  Saves the registers it uses.
+func 18024e selftest_end_of_pass_body
+note 18024e
+| Decides whether to repeat the self tests and sets the LED.  In
+| manufacturing mode (d7 bit 30) the tests always repeat.  After a
+| power-up they never repeat.  After a restart they repeat if the system
+| image asked for it in the parameter block: +0x3e bit 0 set and the
+| count at +0x3c negative (forever) or still positive after it is
+| decremented.  When the tests do not repeat, the LED is lit steadily if
+| d6 holds no warning bits (bits 17 and 18 do not count), or blinks (the
+| DUART3 timer drives OP3) if it does.  When the tests repeat, the LED is
+| set only after the first pass, and the reset switch flag (d7 bit 26) is
+| cleared.  If the pass ends without a repeat and the NVRAM log holds a
+| failed test number, that number is cleared.  Sets d7 bit 27 (a pass
+| has completed) and restarts the DUART2 timer (the watchdog, probably).
+eol 180250 clear latch bits 0 and 5
+eol 180254 DUART3 OPCR: OP3 from the OPR
+eol 180262 DUART3 ACR: timer mode, clock IP2
+eol 180268 DUART3 timer preset 0x0064: LED blink rate
+eol 18027a manufacturing mode: repeat
+eol 18027c LED only after the first pass
+eol 180290 ignore bits 17 and 18
+eol 18029a warnings: blink the LED
+eol 1802a0 no warnings: LED on
+eol 1802ac +0x3e bit 0: repeat requested
+eol 1802b4 +0x3c < 0: repeat forever
+eol 1802ba count down the repetitions
+eol 1802e0 repeating: forget the reset switch
+eol 1802e6 failure logged in the NVRAM?
+eol 1802f4 DUART1 OP2 pulse: NVRAM write enable?
+eol 180300 clear the logged test number
+eol 180308 d7 bit 27: a pass has completed
+eol 18030c restart DUART2 timer (watchdog kick?)
+label 180316 selftest_failed
+note 180316
+| A self test failed (or an unexpected exception occurred).  Records the
+| failure in the NVRAM log: offset 0x14a = test number (from the table
+| entry a4 points at, bits 5-0), 0x14c = the failure code (d0), 0x14e,
+| 0x150, 0x152, 0x154 = d1 and 0x156, 0x158, 0x15a, 0x15c = d2, each
+| least significant byte first.  Each byte write is preceded by a pulse
+| of DUART1 OP2 (probably the NVRAM write enable) and followed by a
+| delay.  The latch is set to 0x04, the LED turned off, RAM mapped at 0
+| and vectors 3-6 pointed to the unexpected-exception handler.  In
+| manufacturing mode, if RAM really is at 0, the DUARTs are set up before
+| the code hangs at hang_after_failure.
+eol 180316 interrupts at level 6 and 7 only
+eol 18031a latch: only bit 2 (watchdog inhibit?)
+eol 18032a LED off
+eol 180342 test number
+eol 180346 DUART1 OP2 set/reset pulse
+eol 18034e NVRAM 0x14a: test number
+eol 180362 NVRAM 0x14c: failure code
+eol 18036e d1: NVRAM 0x14e-0x154, low byte first
+eol 180390 d2: NVRAM 0x156-0x15c, low byte first
+eol 1803b2 DUART3 OP2: RAM at address 0
+eol 1803ba vectors 3-6 (address error .. CHK)
+eol 1803d0 manufacturing mode?
+eol 1803dc ROM still at 0: RAM unusable
+eol 1803e6 DUART2 stop counter command
+func 1803f2 duart_init
+note 1803f2
+| Sets up the DUARTs and the serial ports.  Saves the registers it uses.
+func 1803fe duart_init_body
+note 1803fe
+| Sets up the serial hardware for use after the self tests: clears latch
+| bits 4 (modem loopback path) and 6 (parity checking), turns the modem
+| control outputs off and clears the modem status, installs the timer
+| tick handler (vector 0x77), starts the DUART0 counter/timer with a
+| preset of 0x1b56 and its output on OP3 (the tick interrupt, probably),
+| clears the parameter block (0x100 bytes), saves 0x8000-0x9fff (the
+| port test tables and buffers) at 0x6000, and sets all eight channels
+| to MR1 0x13, MR2 0x0f, CSR 0xbb (9600 baud) with only the receiver
+| enabled.  OPCR is 0x34 on DUART0 and 0x30 on the others.  Leaves the
+| interrupt mask at level 4.
+eol 1803fe interrupts at level 6 and 7 only
+eol 180402 clear latch bits 4 and 6
+eol 18040c DUART1 OPCR: OP4/OP5 = RxRDY A/B
+eol 18042c read each modem status register twice
+eol 180436 vector 0x77: DUART0 timer tick handler
+eol 180444 DUART0 ACR: timer mode, clock IP2
+eol 18044a DUART0 timer preset 0x1b56
+eol 180456 DUART0 start counter
+eol 18045a OPCR: OP3 = C/T output, OP4/5 = RxRDY
+eol 180468 clear the parameter block, 0x40 longs
+eol 180476 save 0x8000-0x9fff at 0x6000
+eol 18048e build the port table at 0x8000
+eol 1804a2 port entry +0x10: count 100
+eol 1804c4 CR: reset MR pointer
+eol 1804ca MR1 = 0x13: no parity, 8 bits
+eol 1804d0 MR2 = 0x0f: normal mode, 2 stop bits
+eol 1804d6 CSR = 0xbb: 9600 baud
+eol 1804dc CR: disable Tx and Rx
+eol 1804e2 CR: reset break change interrupt
+eol 1804e8 CR: reset error status
+eol 1804ee CR: reset transmitter
+eol 1804f4 CR: reset receiver
+eol 1804fa CR = 0x01: enable the receiver
+eol 180520 not DUART0: no C/T output on OP3
+eol 180524 OPCR
+eol 180536 interrupts at level 5 and up
+func 18053c led_on
+note 18053c
+| Lights the self-test LED steadily (DUART3 OP3 low), clearing latch bit
+| 1.
+eol 180546 DUART3 OP3 pin low: LED on
+func 180550 led_blink
+note 180550
+| Makes the self-test LED blink, clearing latch bit 1: starts the DUART3
+| counter/timer and puts its output on OP3.
+eol 18055a DUART3 start counter
+eol 180560 OPCR: OP3 = C/T output
+
+# --------------------------------------------------------------------------
+# The self tests 01-18 and 38, in address order.
+
+func 18056a test_ram_at_zero
+note 18056a
+| Test 02 (stackless): RAM at address 0.  Sets DUART3 OP2 to map RAM
+| over the ROM at address 0, writes the unexpected-exception handler's
+| address to the first four vectors and reads address 0 back.  Fails
+| with code 1 if it still reads the ROM's first long (the ROM is still
+| mapped at 0).
+eol 18056e DUART3 OP2: RAM at address 0
+eol 180588 RAM at 0 reads what was written
+eol 180594 code 1: the ROM is still at 0
+func 18059c test_ram
+note 18059c
+| Test 03 (stackless): RAM.  Tests from address 0 (from 0x400 after the
+| first pass) up to the top of RAM (less the parameter block after a
+| restart), with parity checking off:
+|   code 1  a data line pattern (0xaaaa, 0x5555, 0x3333, 0x0f0f, 0x00ff)
+|           does not read back at the first word
+|   code 2  a word does not hold 0x5555 after a fill and a delay
+|   code 3  a word does not hold 0xaaaa after a fill
+|   code 4  clearing the five words of the address table changed some
+|           other word (an address line fault)
+| d1 = the failing address, d2 = the bits in error (codes 1-3) or the
+| word read (code 4).  Then the parity error vector (0x7f) is set to the
+| fatal parity handler, parity checking is enabled (latch bit 6), all
+| of RAM is read, filled with 0x4afd (except the parity vector) and read
+| again; a parity error ends in failure code 0x71.  After a power-up the
+| parameter block (the top 0x100 bytes) is cleared.
+eol 1805a0 latch bit 6 off: no parity checking
+eol 1805b0 after the first pass: keep 0-0x3ff
+eol 1805c0 d1 = top of RAM
+eol 1805c6 restart: keep the parameter block
+eol 1805d2 data line patterns, count first
+eol 1805e2 code 1: data line fault
+eol 1805f4 d5 = number of words
+eol 180604 delay (retention)
+eol 180614 code 2: 0x5555 lost
+eol 180638 code 3: 0xaaaa lost
+eol 180648 clear the words of the address table
+eol 180664 a changed word must be the next table entry
+eol 180668 code 4: address line fault
+eol 180678 vector 0x7f: parity error, fatal (0x71)
+eol 180680 only level 7 (parity) interrupts
+eol 180684 latch bit 6: parity checking on
+eol 180692 read all of RAM: parity check
+eol 180698 fill RAM with 0x4afd
+eol 1806a2 skip the parity vector itself
+eol 1806b6 read all of RAM again
+eol 1806bc restart: keep the parameter block
+eol 1806c6 clear the parameter block
+func 1806dc test_ram_march
+note 1806dc
+| Test 04 (stackless): extended RAM test with parity checking on.  It
+| runs only in manufacturing mode, or after a restart if the system
+| image set bit 7 of parameter block +0x3e.  On the first pass it tests
+| the vector area (0-0x1fb, code 1), then the RAM from 0x400 to just
+| below the parameter block (code 2), with the March-style routine at
+| 0x18310a.  d6 is preserved in a3 because that routine uses it.
+eol 1806de vector 0x7f: parity error, fatal (0x71)
+eol 1806e6 latch bit 6: parity checking on
+eol 1806f8 manufacturing mode: run
+eol 1806fe power-up: skip
+eol 180716 +0x3e bit 7: extended RAM test requested
+eol 180720 not on later passes
+eol 18072a 0xfe words from 0
+eol 18073e code 1: vector area fault
+eol 180754 up to the parameter block
+eol 18076c code 2: RAM fault
+func 180776 test_rom_crc
+note 180776
+| Test 11: ROM checksum.  Saves a0 and calls the body.
+func 180782 test_rom_crc_body
+note 180782
+| Computes the CRC-32 (the standard reflected CRC, polynomial 0xedb88320,
+| initial value and final complement 0xffffffff) of the ROM from 0x180000
+| to 0x187ffb, four bits at a time with the table at 0x1835f6, and
+| compares it, with its 16-bit halves swapped, with the long at 0x187ffc.
+| Fails with code 1, d1 = the computed value, d2 = the stored value.
+eol 18078c 0x7ffc bytes
+eol 1807c0 final complement
+eol 1807c2 stored with its halves swapped
+eol 1807ca code 1: CRC mismatch
+func 1807d6 test_enet_prom
+note 1807d6
+| Test 12: Ethernet address PROM.  Saves a0 and a1 and calls the body.
+func 1807e2 test_enet_prom_body
+note 1807e2
+| Checks the DEC format Ethernet address PROM: the checksum of the
+| station address (three 16-bit words, each step a rotate left by one
+| with end-around carry followed by an add with end-around carry, 0xffff
+| counting as 0) must be nonzero (code 1) and equal to PROM bytes 6-7
+| (code 2), and PROM bytes 24-31 must hold the test pattern ff 00 55 aa
+| ff 00 55 aa (code 3).  d1 = d2 = 0.
+eol 1807ee rotate left with end-around carry
+eol 1807f4 next address word, high byte first
+eol 1807fc add with end-around carry
+eol 18080c code 1: checksum zero
+eol 180818 PROM bytes 6-7: the checksum
+eol 180820 code 2: checksum mismatch
+eol 180824 PROM byte 24: the test pattern
+eol 180832 code 3: test pattern mismatch
+func 180846 test_nvram_write
+note 180846
+| Test 14: NVRAM write protection.  Saves the registers it uses and calls
+| the body.
+func 180852 test_nvram_write_body
+note 180852
+| Tests the NVRAM write enable, using one of the cells at NVRAM offsets
+| 0x168, 0x16a, 0x16c (the first that is not 0xff; if all three are
+| 0xff, as in a new NVRAM, 0x168 and 0x16a are set to 0 first).  The
+| cell is incremented on every first pass, so it counts the power-ups,
+| probably.
+|   code 1  a write without the DUART1 OP2 pulse changed the cell
+|   code 2  DUART0 IP5 is not low after the OP2 pulse
+|   code 3  the write after the pulse did not take (d1 = the value
+|           written, d2 = the value read)
+|   code 4  DUART0 IP5 is not high after the write
+| So DUART1 OP2 probably arms the NVRAM for one write, and DUART0 IP5
+| reads low while it is armed.
+eol 18085c NVRAM 0x168: the first test cell
+eol 180880 new NVRAM: initialize the cells
+eol 1808a8 write without the enable pulse
+eol 1808b0 must be unchanged
+eol 1808b4 code 1: write protection failed
+eol 1808c0 DUART1 OP2 pulse: arm the NVRAM write?
+eol 1808d2 DUART0 IP5 must now be low
+eol 1808d8 code 2: write enable not seen
+eol 1808de later passes: do not count again
+eol 1808e4 write the incremented value
+eol 1808f0 code 3: write failed
+eol 1808fe pulse again instead of writing
+eol 180910 DUART0 IP5 must be high again
+eol 180916 code 4: write enable stuck
+func 180924 test_nvram_defaults
+note 180924
+| Test 15: NVRAM factory defaults.  Saves the registers it uses and calls
+| the body.
+func 180930 test_nvram_defaults_body
+note 180930
+| Restores the NVRAM factory defaults if the marker at NVRAM 0x166 is 0
+| or the reset switch was held at power-up (d7 bit 26); otherwise it passes at
+| once.  It sets d6 bit 18 (defaults restored), clears the marker, then
+| copies every block of every area in nvram_areas from the defaults in
+| this ROM, writing each block's additive checksum after it, and finally
+| writes 0xaa to the marker.  Fails with code 1 if the marker does not
+| change as written, or if a byte write fails (d1 = the bits in error,
+| d2 = the ROM address of the byte).
+eol 180930 NVRAM 0x166: defaults marker
+eol 180938 marker 0: restore the defaults
+eol 18094c d6 bit 18: NVRAM defaults restored
+eol 18095c clear the marker
+eol 18096e code 1: marker did not clear
+eol 18097e five areas
+eol 180990 number of blocks
+eol 18099e bytes before the checksum byte
+eol 1809aa ROM offset of the defaults
+eol 1809b2 d3 = additive checksum
+eol 1809c8 code 1 from the write; d2 = ROM address
+eol 1809dc write the checksum byte
+eol 1809f6 marker = 0xaa: defaults valid
+eol 180a18 code 1: marker did not set
+func 180a2a test_nvram_checksums
+note 180a2a
+| Test 16: NVRAM checksums.  Saves the registers it uses and calls the
+| body.
+func 180a36 test_nvram_checksums_body
+note 180a36
+| Checks the additive checksum of every NVRAM block and builds a mask of
+| the bad ones: bit 0 the server parameters, bit 2 the bytes at 0x172 and
+| 0x174 (their sum must equal the byte at 0x176), bits 3-10 the eight
+| port blocks, bits 11-20 the ten service blocks, bit 21 the block at
+| 0xfb0.  The checksum of the error log block is ignored.  If DUART1 IP4
+| is high the mask is stored in the parameter block at +0x4e (otherwise
+| +0x4e is cleared and the test passes).  A nonzero mask sets d6 bit 19,
+| and in manufacturing mode fails with code 1, d1 = the mask.
+eol 180a3a d2 = block number, d0 = bad blocks
+eol 180a60 sum all but the last byte
+eol 180a68 the last byte is the checksum
+eol 180a84 ignore the error log block
+eol 180a88 make room for bit 2
+eol 180aa4 NVRAM 0x172 + 0x174 = 0x176?
+eol 180ab2 bit 2: that checksum is bad
+eol 180ac4 DUART1 IP4 low: no NVRAM status
+eol 180aca parameter block +0x4e: no status
+eol 180ad4 parameter block +0x4e: NVRAM status
+eol 180adc d6 bit 19: NVRAM checksum error
+eol 180ae8 code 1 (manufacturing mode only)
+func 180af6 test_duart0_timer
+note 180af6
+| Test 06 (stackless): DUART0 counter/timer interrupt.  Installs the
+| counting handler at 0x18328a for vector 0x77, starts the DUART0 timer
+| (preset 0x1b56, output on OP3) and waits for the interrupt counter at
+| 0x9900 to change:
+|   code 1  no interrupt within 0xbb delay steps
+|   code 2  the first interrupt came within 0xb5 steps (too early)
+|   code 3  the count is not 2 after a further delay
+| Then the normal tick handler is installed again and the timer is
+| restarted.  The interrupt mask is at level 5, so the tick interrupt is
+| at level 6, probably.
+eol 180af6 only level 7 interrupts
+eol 180b00 OPCR: OP3 from the OPR
+eol 180b06 DUART0 stop counter command
+eol 180b0e vector 0x77: counting handler
+eol 180b12 interrupts at level 6 and 7
+eol 180b1e delay
+eol 180b2c DUART0 ACR: timer mode, clock IP2
+eol 180b32 DUART0 timer preset 0x1b56
+eol 180b3e DUART0 start counter
+eol 180b42 OPCR: OP3 = C/T output
+eol 180b5c code 1: no timer interrupt
+eol 180b66 code 2: interrupt too early
+eol 180b72 two interrupts by now?
+eol 180b78 code 3: wrong interrupt rate
+eol 180b8c vector 0x77: normal tick handler
+eol 180b90 DUART0 start counter
+eol 180b9a delay
+func 180bb0 test_watchdog_reset
+note 180bb0
+| Test 08 (stackless): the watchdog and board reset logic (an
+| schematic: DUART2's timer output OP3, WATCH_DOG_L, clears the flip-flop
+| E2, whose output WARM_START_L is DUART0 IP6; latch bit 3,
+| WARM_STRT_CLR_H, sets it again; unless latch bit 2, RESET_DIS_H, is
+| set, the trip fires a 1.3 us WARM_CLR pulse that clears the latch
+| (which resets the DUARTs), resets the LANCE and the modem gate array,
+| and asserts BERR, a bus error).
+|   code 1  DUART0 IP6 is not high after latch bit 3 is pulsed
+|   code 2  DUART0 IP6 does not go low with the DUART2 timer running
+|           fast (preset 2) on OP3
+| Then, only on the first pass after a power-up: it stops the LANCE and
+| sets CSR3 = 4 (BSWP), sets MR1 = 2 on channel A of each DUART, turns
+| all modem control outputs on, stores "vect" at address 8 and
+| 0x180cd0 at address 4, and clears latch bits 2 and 3.  The board
+| should then reset the peripherals and raise a bus error; the bus error
+| handler sees "vect" and resumes at watchdog_reset_resume.
+|   code 3  no reset happened
+|   code 4  LANCE CSR3 is not 0 after the reset
+|   code 5  a DUART's MR pointer was not reset (MR1A does not read 2)
+|   code 6  (modem control model) MODEM_DCD or MODEM_RI is not 0
+| Finally DUART0 is set back to its tick timer, the DUART2 timer is
+| started with a preset of 0xffff, and latch bits 2 and 3 are pulsed and
+| cleared, arming the watchdog (probably).
+eol 180bb0 interrupts at level 6 and 7 only
+eol 180bc0 DUART2 OPCR: OP3 from the OPR
+eol 180bc6 DUART2 stop counter command
+eol 180bca no reset expected yet
+eol 180bd4 latch bits 2 and 3 on
+eol 180bda then bit 3 off: clear the flip-flop?
+eol 180be0 DUART0 IP6 must be high
+eol 180bea code 1: IP6 not high
+eol 180bf0 DUART2 ACR from RAM 0x40 (meant #0x40?)
+eol 180bf6 DUART2 timer preset 2: very fast
+eol 180c02 DUART2 start counter
+eol 180c06 OPCR: OP3 = C/T output
+eol 180c12 DUART0 IP6 must now be low
+eol 180c1c code 2: IP6 did not go low
+eol 180c24 only after a power-up
+eol 180c2c only on the first pass
+eol 180c3e modem lines reset (latch bit 4), outputs cleared
+eol 180c4e RAP = CSR0
+eol 180c54 CSR0 = STOP
+eol 180c58 CSR3 = BSWP, to be cleared by the reset
+eol 180c6a CR: reset MR pointer
+eol 180c70 MR1A = 2
+eol 180c7e modem control outputs all on
+eol 180c8c "vect": the bus error handler resumes
+eol 180c94 resume address for the bus error handler
+eol 180ca0 delay
+eol 180caa DUART2 start counter
+eol 180cb4 latch bits 2 and 3 on
+eol 180cba bits 2 and 3 off: let the reset happen
+eol 180cca code 3: no reset
+label 180cd0 watchdog_reset_resume
+note 180cd0
+| Resumed here by the bus error handler after the reset of test 08.
+eol 180ce8 RAP = CSR3
+eol 180cee must have been cleared by the reset
+eol 180cf2 code 4: LANCE not reset
+eol 180cfe MR pointer back at MR1 after a reset
+eol 180d04 code 5: DUART not reset
+eol 180d10 DUART1 IP5: modem control model?
+eol 180d1c modem status must be clear
+eol 180d2c code 6: modem outputs not reset
+eol 180d38 DUART0 ACR: timer mode, clock IP2
+eol 180d3e DUART0 timer preset 0x1b56
+eol 180d4a DUART0 start counter
+eol 180d4e OPCR: OP3 = C/T output
+eol 180d5a DUART2 stop counter command
+eol 180d5e DUART2 ACR: timer mode, clock IP2
+eol 180d64 DUART2 timer preset 0xffff
+eol 180d70 OPCR: OP3 = C/T output
+eol 180d76 DUART2 start counter
+eol 180d7e delay
+eol 180d8e pulse latch bits 2 and 3
+eol 180d94 and clear them: watchdog armed?
+func 180da2 test_duart1_timer
+note 180da2
+| Test 09: DUART1 counter/timer interrupt.  Saves the registers it uses
+| and calls the body.
+func 180dae test_duart1_timer_body
+note 180dae
+| Installs the counting handler at 0x18328a for vector 0x57, starts the
+| DUART1 timer (preset 0x47f3, output on OP3), turns the DUART0 timer
+| output off and waits for the interrupt counter at 0x9900:
+|   code 1  no interrupt within 0x10 delay steps
+|   code 2  the first interrupt came within 0xc steps (too early)
+|   code 3  still only one interrupt after a further delay
+| The interrupt mask is at level 1, so the DUART1 timer interrupt is at
+| level 2, probably.  Vector 0x57 is reset to the unexpected handler.
+eol 180dae interrupts at level 2 and up
+eol 180db8 DUART1 OPCR: OP3 from the OPR
+eol 180dbe DUART1 stop counter command
+eol 180dc6 vector 0x57: counting handler
+eol 180dd2 DUART1 ACR: timer mode, clock IP2
+eol 180dd8 DUART1 timer preset 0x47f3
+eol 180de4 DUART1 start counter
+eol 180de8 OPCR: OP3 = C/T output
+eol 180dee DUART0 OPCR: tick output off
+eol 180df8 delay step
+eol 180e1a code 1: no timer interrupt
+eol 180e2c code 2: interrupt too early
+eol 180e3e code 3: no second interrupt
+eol 180e44 OPCR: OP3 from the OPR
+eol 180e4a DUART1 stop counter command
+eol 180e54 vector 0x57: unexpected
+func 180e60 test_cpu_registers
+note 180e60
+| Test 01 (stackless): CPU registers.  Passes 0x55555555 and then
+| 0xaaaaaaaa through d0-d5, a0-a3 and a6, then a value and its
+| complement through a4, a5, sp, d6 and d7 (saving and restoring those).
+| Fails with code 1.  It runs once from reset, before anything else, and
+| again as the first entry of the self-test table.
+eol 180e7e chain d0..a6 with 0x55555555
+eol 180ea8 code 1: register fault
+eol 180eac save a5, sp, a4, d6, d7
+eol 180ec4 code 1: register fault
+eol 180ec8 then the complement
+eol 180ede restore a5, sp, a4, d6, d7
+func 180ef0 test_spurious_interrupts
+note 180ef0
+| Test 05 (stackless): vector table and spurious interrupts.  Except on
+| later passes in manufacturing mode, it points all 256 vectors at the
+| unexpected-exception handler, installs the tick (0x77) and parity
+| (0x7f) handlers, enables all interrupt levels and waits.  Any other
+| interrupt ends in failure code 0x70 with d1 = the SR.  Leaves all
+| interrupts enabled.
+eol 180f00 all 256 vectors
+eol 180f14 vector 0x77: DUART0 timer tick
+eol 180f1c vector 0x7f: parity error
+eol 180f24 all interrupt levels enabled
+eol 180f28 wait for stray interrupts
+func 180f3e test_modem_signals
+note 180f3e
+| Test 17: modem control signals.  Saves the registers it uses and calls
+| the body.
+func 180f4a test_modem_signals_body
+note 180f4a
+| Runs only on the modem control model (DUART1 IP5 high).  Installs the
+| modem status change handlers (vectors 0x60, 0x61, 0x62 and 0x64,
+| counting at 0x9906-0x990c) and sets up the modem loopback (ctrl_modem_reset).  For each
+| port n, it sets bit n of MODEM_DTR, expects bit n (and only that bit)
+| in MODEM_DSR and MODEM_DCD with one change interrupt on each, clears
+| the output, expects them clear with a second interrupt, and expects
+| MODEM_RI and MODEM_SMI to stay quiet.  Then the same with MODEM_DSRS
+| against MODEM_SMI and MODEM_RI.  Ports whose inputs were already
+| active are failed at once.  The failing ports form a bitmap: in
+| manufacturing mode the test fails with code 1, otherwise the bitmap
+| goes into d6 bits 15-8 and the test passes.  Returns d1 = the bitmap.
+eol 180f4a DUART1 IP5: modem control model?
+eol 180f5e vectors 0x60-0x64: modem status changes
+eol 180f62 vector 0x60: MODEM_DSR change
+eol 180f68 vector 0x61: MODEM_DCD change
+eol 180f6e vector 0x62: MODEM_RI change
+eol 180f76 vector 0x64: MODEM_SMI change
+eol 180f86 modem loopback set-up (latch bit 4)
+eol 180f96 d5 = mask of ports present
+eol 180fac already active: fail those ports
+eol 180fc0 clear the change counters
+eol 180fe0 one output bit on
+eol 180fe8 wait
+eol 180ff4 must appear on MODEM_DSR
+eol 181000 and on MODEM_DCD
+eol 181006 one change interrupt on each
+eol 181012 output off again
+eol 181034 a second change interrupt on each
+eol 181042 MODEM_RI and MODEM_SMI quiet
+eol 181062 this port failed
+eol 181070 already active: fail those ports
+eol 1810b4 one output bit on
+eol 1810c8 must appear on MODEM_SMI
+eol 1810d4 and on MODEM_RI
+eol 1810e6 output off again
+eol 181144 mask of ports present
+eol 181154 code 1 (manufacturing mode)
+eol 181158 d6 bits 15-8: modem signal failures
+eol 18116a modem lines reset (latch bit 4)
+eol 181184 vectors 0x60-0x64: unexpected
+func 18119c test_rts_cts
+note 18119c
+| Test 18: DUART RTS/CTS loopback.  Saves the registers it uses and calls
+| the body.
+func 1811a8 test_rts_cts_body
+note 1811a8
+| Runs only after a power-up.  Sets up the eight ports, installs the
+| input port change handler (vector 0x63, counting at 0x990e) and
+| enables the IP0/IP1 change interrupts of each DUART.  For each port it
+| drives the DUART output OP0 (channel A) or OP1 (channel B), the RTS
+| output, and expects the matching input IP0 or IP1 (CTS) to follow it
+| low and high, with two change interrupts.  The failing ports form a
+| bitmap: in manufacturing mode the test fails with code 1, d1 = the
+| bitmap; otherwise the bitmap goes into d6 bits 15-8.
+eol 1811a8 restart: skip
+eol 1811be DUART1 IP5: modem control model?
+eol 1811f0 vector 0x63: input port change
+eol 1811f8 port specifications
+eol 181226 ACR: IP0/IP1 change interrupts
+eol 18122c IMR: input port change interrupt
+eol 18124e clear the change counter
+eol 18125c channel A: OP0 on (pin low)
+eol 181268 IP0 must be low
+eol 181272 OP0 off (pin high)
+eol 18127e IP0 must be high
+eol 181290 channel B: OP1 on (pin low)
+eol 1812bc two change interrupts
+eol 1812c4 this port failed
+eol 1812e2 code 1 (manufacturing mode)
+eol 1812e8 d6 bits 15-8: RTS/CTS failures
+eol 18130c vector 0x63: unexpected
+func 18131c test_parity
+note 18131c
+| Test 13: RAM parity logic.  Saves the registers it uses and calls the
+| body.
+func 181328 test_parity_body
+note 181328
+| Enables parity checking (latch bit 6) with a counting handler for the
+| parity error vector (0x7f), and uses the word at 0x9912:
+|   code 1  reading a correctly written word caused a parity error
+|   code 2  a word written with DUART2 OP2 set did not cause a parity
+|           error when its low (odd) byte was read
+|   code 3  ... or caused one when its high byte was read
+|   code 4  a word written with DUART0 OP2 set did not cause a parity
+|           error when its high (even) byte was read
+|   code 5  ... or caused one when its low byte was read
+| So DUART2 OP2 and DUART0 OP2 probably force bad parity on writes to
+| the low and the high byte.  d1 bit 1 or bit 0 tells which byte failed.
+eol 181328 latch bit 6: parity checking on
+eol 181340 vector 0x7f: counting handler
+eol 18134e correct parity: no error expected
+eol 181360 code 1: false parity error
+eol 181370 DUART2 OP2: force bad parity, low byte?
+eol 181376 write with bad parity
+eol 18137a DUART2 OP2 off
+eol 181384 read the low byte
+eol 181390 code 2: no parity error, low byte
+eol 18139c read the high byte
+eol 1813a8 code 3: false parity error, high byte
+eol 1813be DUART0 OP2: force bad parity, high byte?
+eol 1813c8 DUART0 OP2 off
+eol 1813d2 read the high byte
+eol 1813de code 4: no parity error, high byte
+eol 1813e8 read the low byte
+eol 1813f4 code 5: false parity error, low byte
+eol 181400 rewrite the word with good parity
+eol 181408 vector 0x7f: fatal parity handler
+func 181412 test_copy_rom_to_ram
+note 181412
+| Test 10: copy the ROM to RAM.  Saves a0-a2 and calls the body.
+func 18141e test_copy_rom_to_ram_body
+note 18141e
+| Copies the ROM from 0x18056a (test 02) to 0x186567 into RAM at 0x256a,
+| so that it appears at 0x2000 + its ROM offset, and reads the copy
+| back.  The tests with bit 30 set in the table run from this copy.
+| Always passes.
+eol 18141e 0x2fff words
+func 181446 test_system_exerciser
+note 181446
+| Test 38: everything at once.  Saves the registers it uses and calls the
+| body.
+func 181452 test_system_exerciser_body
+note 181452
+| Runs the LANCE (internal loopback, 100 frames queued in 128-entry rings
+| of buffers 0x4b0 bytes apart, or 0x384 if DUART1 IP4 is high and
+| DUART2 IP6 is low), all eight serial ports (100 characters each, local
+| loopback) and the DUART1 timer interrupt together, while
+| bus_activity_burst runs 200 times, then checks the results:
+|   code 1  the LANCE did not start (d1 = the LANCE helper's code)
+|   code 2  (manufacturing mode) a port's data was wrong (d1 = bitmap;
+|           otherwise the bitmap goes into d6 bits 7-0)
+|   code 3  LANCE CSR0 is not 0x73 at the end (d1 = 0x2b)
+|   code 4  a received frame does not match (d1 = the helper's code)
+eol 181456 stop the LANCE
+eol 18145a a0 = test_lance_block
+eol 181460 buffer stride 0x4b0
+eol 18146c DUART1 IP4 and
+eol 181478 DUART2 IP6 low: smaller memory?
+eol 18147e buffer stride 0x384
+eol 181498 MODE 0x44: internal loopback
+eol 1814b8 transmit ring: 128 entries
+eol 1814dc receive ring: 128 entries
+eol 1814e6 100 frames, filled with 1, 2, ...
+eol 181510 port specifications
+eol 18153a 100 characters per port
+eol 18154c vectors 0x60-0x64: modem status changes
+eol 181574 modem loopback set-up (latch bit 4)
+eol 18158c start the port
+eol 1815a8 start the LANCE: INEA, STRT, INIT
+eol 1815b6 code 1: LANCE start failed
+eol 1815c0 vector 0x57: DUART1 timer, counts 0x9902
+eol 1815ce DUART1 ACR: timer mode, clock IP2
+eol 1815d4 DUART1 timer preset 0x47f3
+eol 1815e0 DUART1 start counter
+eol 1815e4 OPCR: OP3-OP7 all interrupt outputs
+eol 1815f0 200 bursts of bus activity
+eol 1815fe let everything finish
+eol 181620 check the port's data
+eol 181644 code 2: port data errors
+eol 18164a d6 bits 7-0: port failures
+eol 181658 RAP = CSR0
+eol 181662 still running, no errors?
+eol 181668 code 3: LANCE error
+eol 18166e compare 100 frame pairs
+eol 18169c code 4: frame mismatch
+eol 1816b0 stop the LANCE
+eol 1816b4 reset the ports
+eol 1816be DUART1 OPCR: OP4/OP5 only
+eol 1816c4 DUART1 stop counter command
+eol 1816c8 vector 0x57: unexpected
+eol 1816d6 vectors 0x60-0x64: unexpected
+func 1816ee bus_activity_burst
+note 1816ee
+| Generates bursts of bus traffic for test 38.  Saves all registers.
+func 1816fa bus_activity_burst_body
+note 1816fa
+| Ten times: reads the ROM, RAM, the Ethernet address PROM and the NVRAM,
+| rewrites the control latch, reads the four DUART IPCRs and the LANCE
+| RAP; sets the modem control outputs to 0x55 and halfway through to
+| 0xaa.
+func 181770 test_lance_registers
+note 181770
+| Test 07: LANCE registers.  Saves a0 and calls the body.
+func 18177c test_lance_registers_body
+note 18177c
+| Stops the LANCE, writes CSR1 = 0xfffe, CSR2 = 0x00ff, CSR3 = 4 and
+| reads them back (CSR0 must read 4, STOP), then writes 0 to CSR1-CSR3
+| and reads them back.  Fails with code 1.  Leaves CSR3 = 0 (no byte
+| swapping).
+eol 181786 RAP = CSR0
+eol 18178c CSR0 = STOP
+eol 181796 CSR1 = 0xfffe (bit 0 is always 0)
+eol 1817a0 CSR2 = 0x00ff
+eol 1817aa CSR3 = 4 (BSWP)
+eol 18182e code 1: register fault
+
+# --------------------------------------------------------------------------
+# The LANCE tests 21-29.
+
+func 181832 test_lance_loopback
+note 181832
+| Test 21: LANCE internal loopback.  Saves a0 and calls the body.
+|
+| The LANCE tests 21-29 run from the RAM copy of the ROM.  Each sets up
+| the LANCE with lance_test_setup and returns d0 = the step that failed
+| (1 start, 2 transmit, 3 receive, 4 compare, 5 stop) and d1 = the code
+| of the LANCE helper: 0x21 initialization timeout, 0x22 receive error,
+| 0x23 receive descriptor still owned, 0x24 receive timeout, 0x25 length
+| mismatch, 0x26 data mismatch, 0x27 CRC mismatch, 0x28 transmit error,
+| 0x29 transmit descriptor still owned, 0x2a transmit timeout, 0x2b
+| LANCE error interrupt, 0x2c the LANCE did not stop, or 0x2d when
+| something that should have failed did not.
+func 18183e test_lance_loopback_body
+note 18183e
+| Sends a frame to the station's own address in internal loopback (MODE
+| 0x44, the LANCE generates the CRC) and checks that it is transmitted,
+| received and identical, and that the LANCE stops.
+eol 18183e MODE 0x44: INTL, LOOP
+eol 181844 to the station's own address
+eol 18185a start the LANCE: INEA, STRT, INIT
+eol 181870 step 1: start failed
+eol 18187a step 2: transmit failed
+eol 181884 step 3: receive failed
+eol 1818a0 step 4: frames differ
+eol 1818aa step 5: stop failed
+eol 1818b2 d0 = step, d1 = helper code
+func 1818ba test_lance_address_filter
+note 1818ba
+| Test 22: LANCE physical address filter.  Saves a0 and calls the body.
+func 1818c6 test_lance_address_filter_body
+note 1818c6
+| Sends a frame to a foreign physical address in internal loopback; the
+| LANCE must not receive it (step 3 with code 0x2d if it does).
+eol 1818c6 MODE 0x44: INTL, LOOP
+eol 1818cc to a foreign address
+eol 18190c step 3: received, should not have been
+func 181928 test_lance_collision
+note 181928
+| Test 23: LANCE collision handling.  Saves the registers it uses and
+| calls the body.
+func 181934 test_lance_collision_body
+note 181934
+| Sends a frame in internal loopback with forced collisions (MODE
+| 0x8054: PROM, INTL, COLL, LOOP).  The transmission must fail (code
+| 0x28) with RTRY set in the descriptor, and nothing may be received.
+eol 181934 MODE 0x8054: PROM, INTL, COLL, LOOP
+eol 18196e must fail with a transmit error
+eol 181974 step 2: did not fail as expected
+eol 18197c TMD3
+eol 181980 RTRY: retries exhausted
+eol 181986 step 3: no retry error
+eol 181992 step 4: received, should not have been
+func 1819ae test_lance_promiscuous_swcrc
+note 1819ae
+| Test 24: promiscuous mode with software CRC.  Saves the registers it
+| uses and calls the body.
+func 1819ba test_lance_promiscuous_swcrc_body
+note 1819ba
+| Sends a frame to a foreign address in internal loopback with PROM and
+| DTCR (MODE 0x804c: the CPU appends the CRC); it must be received and
+| identical.
+eol 1819ba MODE 0x804c: PROM, INTL, DTCR, LOOP
+eol 1819c0 to a foreign address
+func 181a36 test_lance_promiscuous
+note 181a36
+| Test 25: promiscuous mode.  Saves the registers it uses and calls the
+| body.
+func 181a42 test_lance_promiscuous_body
+note 181a42
+| Sends a frame to a foreign address in internal loopback with PROM
+| (MODE 0x8044, the LANCE generates the CRC); it must be received and
+| identical, and the CRC is checked by the CPU.
+eol 181a42 MODE 0x8044: PROM, INTL, LOOP
+eol 181a48 to a foreign address
+func 181abe test_lance_crc_error
+note 181abe
+| Test 26: CRC error detection.  Saves the registers it uses and calls
+| the body.
+func 181aca test_lance_crc_error_body
+note 181aca
+| Like test 24 (software CRC), but the transmit byte count is shortened
+| by one, so that the appended CRC is wrong; the received descriptor
+| must have the CRC error bit set (step 3, code 0x2d, if not).
+eol 181aca MODE 0x804c: PROM, INTL, DTCR, LOOP
+eol 181aea one byte shorter: CRC wrong
+eol 181b1e RMD1 CRC error bit
+eol 181b24 step 3: CRC error not detected
+func 181b40 test_lance_byte_swap
+note 181b40
+| Test 27: LANCE byte swapping.  Saves a0 and calls the body.
+func 181b4c test_lance_byte_swap_body
+note 181b4c
+| Sends a broadcast frame in internal loopback with CSR3 = BSWP.  The
+| frame must be received, but the CRC check must fail (code 0x27),
+| because crc32_frame works in the unswapped byte order; step 4 with
+| code 0x2d if it does not.
+eol 181b4c MODE 0x44: INTL, LOOP
+eol 181b52 broadcast address
+eol 181b6c RAP = CSR0
+eol 181b72 CSR0 = STOP
+eol 181b78 RAP = CSR3
+eol 181b7e CSR3 = BSWP
+eol 181bc8 the CRC must not match
+eol 181bce step 4: byte swapping had no effect
+func 181bea test_lance_multicast
+note 181bea
+| Test 28: multicast address filter.  Saves the registers it uses and
+| calls the body.
+func 181bf6 test_lance_multicast_body
+note 181bf6
+| Sends 64 multicast frames in internal loopback to ff-xx-ff-ff-ff-ff,
+| taking the byte xx from the table at 0x183660 (probably chosen so that
+| each one hashes to a different bit of the logical address filter),
+| first with the filter 0x5555555555555555 and then with 0xaaaa...  A
+| frame must be received when the filter bit tested by d2 (mod 32) is
+| set in the pattern, and must not be (receive timeout, 0x24) when it is
+| clear (step 3, code 0x2d, otherwise).  Received frames are compared.
+eol 181bf6 ff ff ff ff ff ff
+eol 181c08 first filter pattern
+eol 181c0e multicast address bytes
+eol 181c14 64 frames
+eol 181c16 second address byte
+eol 181c1c MODE 0x44: INTL, LOOP
+eol 181c3c logical address filter
+eol 181c70 frame expected?
+eol 181c7a not expected: must time out
+eol 181c80 step 3: filter fault
+eol 181cb8 second pattern done?
+func 181cd6 test_enet_external_loopback
+note 181cd6
+| Test 29: Ethernet external loopback.  Saves the registers it uses and
+| calls the body.
+func 181ce2 test_enet_external_loopback_body
+note 181ce2
+| Sends a 32-byte frame from the station to itself through the
+| transceiver and the network (MODE 4: LOOP without INTL) and needs two
+| good round trips within 32 tries.  It is skipped after a restart if the
+| system image set bit 2 of parameter block +0x3e.  A transmit error
+| other than an underflow, a LANCE error interrupt, a receive error, or
+| a missed frame is retried; a collision error (CERR, probably the
+| missing heartbeat) sets d6 bit 17.  A memory error, an underflow or a
+| frame mismatch fails at once, as does any error in manufacturing mode.
+| A failure is fatal (code 1) only in manufacturing mode; otherwise it
+| sets d6 bit 16 and the test passes.
+eol 181cf2 +0x3e bit 2: skip this test
+eol 181d02 stop the LANCE
+eol 181d0a build the frame: to ourselves
+eol 181d1c from ourselves
+eol 181d28 type 0, then 16 bytes of 0xff
+eol 181d38 two good round trips needed, 32 tries
+eol 181d5a MODE 4: external loopback
+eol 181d60 transmit ring: one entry
+eol 181d80 receive ring: one entry
+eol 181db2 queue the frame
+eol 181dda LANCE error interrupt: retry
+eol 181de0 transmit error?
+eol 181dec TMD3
+eol 181df0 UFLO: fatal
+eol 181df8 error bits from the interrupt handler
+eol 181dfe MERR: fatal
+eol 181e06 CERR (no heartbeat?)
+eol 181e0c d6 bit 17: collision error seen
+eol 181e16 other errors: retry
+eol 181e1e LANCE error interrupt: retry
+eol 181e24 receive error: retry
+eol 181e46 one good round trip
+eol 181e4c manufacturing mode: no retries
+eol 181e76 d6 bit 16: Ethernet loopback failed
+
+# --------------------------------------------------------------------------
+# LANCE test helpers.
+
+func 181e82 lance_test_ctl_init
+note 181e82
+| Initializes the LANCE control block.  Saves a1.  Returns d1 = a0 =
+| test_lance_block.
+func 181e8e lance_test_ctl_init_body
+note 181e8e
+| Copies the station address from the PROM to 0x9964 in the LANCE's byte
+| order (the two bytes of each word swapped), fills in the control block
+| and installs the LANCE interrupt handler (vector 0x5f).  Returns d0 =
+| 0, d1 = a0 = test_lance_block.  The control block holds:
+|   +0x04 the LANCE register address  +0x10 the init block (0xa100)
+|   +0x18 the transmit ring (0xa200)  +0x1c the end of the transmit ring
+|   +0x20 the receive ring (0xaa00)   +0x24 the end of the receive ring
+|   +0x28 the next receive descriptor to check (+0x2c a copy)
+|   +0x30 the next transmit descriptor to check, +0x34 the next to fill
+|   +0x38 the next free buffer        +0x3c the buffer area (0xb200)
+|   +0x40 3 (?)
+|   +0x4c receive interrupts counted, +0x4e receive interrupts seen
+|   +0x50 transmit interrupts counted, +0x52 transmit interrupts seen
+|   +0x54 the station address         +0x58 initializations done
+|   +0x5c error bits from the interrupt handler and lance_test_stop
+eol 181e9c swap the bytes of each word
+eol 181eb0 LANCE registers
+eol 181eb8 init block
+eol 181ec6 transmit ring
+eol 181ed8 receive ring
+eol 181ee4 next free buffer
+eol 181eec buffer area
+eol 181f12 station address
+eol 181f1a vector 0x5f: LANCE interrupt
+func 181f28 lance_test_setup
+note 181f28
+| Prepares the LANCE for a one-frame test.  Arguments (a6 frame): 4(a6) =
+| the destination address of the frame, 8(a6) = the MODE word.  Saves
+| the registers it uses.
+func 181f34 lance_test_setup_body
+note 181f34
+| Initializes the control block, stops the LANCE, builds the init block
+| with the given MODE, one-entry transmit and receive rings with 0x24-
+| byte buffers, and queues one frame of 16 bytes of 0xaa to the given
+| address.  Returns d0 = 0, d1 = test_lance_block.
+eol 181f48 CSR0 = STOP
+eol 181f64 MODE
+eol 181f84 receive ring: 1 entry, 0x24 bytes
+eol 181fac transmit ring: 1 entry, 0x24 bytes
+eol 181fd2 queue 16 bytes of 0xaa
+func 181fe2 lance_test_start
+note 181fe2
+| Starts the LANCE.  Argument (a6 frame): 4(a6) = the CSR0 value
+| (0x73 in all callers).  Saves the registers it uses.
+func 181fee lance_test_start_body
+note 181fee
+| Loads CSR1/CSR2 with the init block address, writes the CSR0 value
+| without STRT and waits, with the LANCE interrupt (level 3) enabled,
+| for the interrupt handler to count the initialization done.  Then sets
+| STRT if it was requested.  Returns d0 = 0, or 0x21 if initialization
+| did not complete.
+eol 181ffc RAP = CSR1: init block address low
+eol 182006 RAP = CSR2: init block address high
+eol 182018 RAP = CSR0
+eol 182022 INIT first, without STRT
+eol 18202a allow level 3 (LANCE) and up
+eol 182030 init done counted?
+eol 182042 code 0x21: initialization timeout
+eol 18204a STRT requested?
+eol 182052 CSR0: STRT
+func 18205e lance_test_build_init_block
+note 18205e
+| Builds the LANCE init block.  Argument (a6 frame): 4(a6) = the control
+| block.  Saves a0-a2.
+func 18206a lance_test_build_init_block_body
+note 18206a
+| Clears the init block (MODE 0, logical address filter 0) and fills in
+| the physical address and the receive and transmit ring addresses (the
+| ring lengths are added by lance_test_build_ring).  Returns d0 = 0.
+eol 182082 PADR
+eol 18208e RDRA: receive ring
+eol 18209c TDRA: transmit ring
+func 1820ae lance_test_build_ring
+note 1820ae
+| Builds a descriptor ring.  Arguments (a6 frame): 4(a6) = the control
+| block, 8(a6) = the buffer size, 12(a6) = the distance between
+| buffers, 16(a6) = log2 of the number of entries, 20(a6) = nonzero for
+| the receive ring.  Saves the registers it uses.
+func 1820ba lance_test_build_ring_body
+note 1820ba
+| Stores the ring length in the init block (RLEN or TLEN), records the
+| end of the ring in the control block, and initializes the entries:
+| transmit descriptors are cleared; receive descriptors get a buffer
+| from the buffer area, BCNT = -size and OWN set.  Returns d0 = 0.
+eol 1820c8 length code in bits 15-13
+eol 1820d6 receive: RLEN
+eol 1820de table of (n, 2^n)
+eol 182116 d4 = buffer size
+eol 182128 transmit: clear the descriptor
+eol 182130 receive: buffer address
+eol 18213e BCNT = -size
+eol 182142 MCNT = 0
+eol 182146 OWN (and STP, ENP)
+eol 18214c next buffer
+entry 18215a
+eol 18215a unreachable
+func 18215e lance_test_queue_frame
+note 18215e
+| Queues a test frame for transmission.  Arguments (a6 frame): 4(a6) =
+| the control block, 8(a6) = the fill byte, 12(a6) = the data length,
+| 16(a6) = the buffer size, 20(a6) = the destination address.  Saves the
+| registers it uses.
+func 18216a lance_test_queue_frame_body
+note 18216a
+| Builds the frame in the next free buffer: the destination address, a
+| source field copied from the first six bytes of the init block (the
+| MODE word and four bytes of the physical address; only looped back,
+| so it does not matter), and the data, filled with the fill byte by
+| lance_test_fill_data, spread over as many buffers and descriptors as
+| needed.  When the CPU must supply the CRC (loopback with DTCR) the CRC
+| is appended.  Each descriptor gets OWN; the last also ENP.  Returns
+| d0 = 0.
+eol 182180 software CRC?
+eol 182186 leave room for it
+eol 182188 destination address
+eol 182192 source field (MODE + PADR, ?)
+eol 1821a0 12 header bytes
+eol 1821c0 fill the data, d6 = CRC
+eol 1821d6 software CRC?
+eol 1821e0 append it
+eol 1821e8 last buffer: STP, ENP
+eol 1821f0 STP
+eol 1821f6 TMD0: buffer address low
+eol 1821fa TMD2: BCNT = -length
+eol 18220e OWN
+func 18222e lance_test_queue_buffer
+note 18222e
+| Queues a prepared frame for transmission.  Arguments (a6 frame): 4(a6)
+| = the control block, 8(a6) = the frame, 12(a6) = its length.  Saves
+| the registers it uses.
+func 18223a lance_test_queue_buffer_body
+note 18223a
+| Fills in the next transmit descriptor (STP, ENP, OWN) for the frame.
+| Returns d0 = 0.
+eol 18224a STP, ENP
+eol 18226a OWN
+eol 182278 (uses a fourth, absent argument)
+func 182280 lance_test_compare_frames
+note 182280
+| Compares a received frame with the one sent.  Arguments (a6 frame):
+| 4(a6) = the receive descriptor, 8(a6) = the transmit descriptor.
+| Saves the registers it uses.
+func 18228c lance_test_compare_frames_body
+note 18228c
+| Compares the lengths (code 0x25), the data (code 0x26) and, when the
+| LANCE generated the CRC in loopback, the CRC received after the data
+| against crc32_frame (code 0x27).  Returns d0 = 0 if they match.
+eol 182296 transmit buffer address (20 bits)
+eol 1822a6 receive buffer address (20 bits)
+eol 1822b6 BCNT: transmitted length
+eol 1822bc MCNT: received length
+eol 1822c4 received CRC in the buffer?
+eol 1822ca do not compare it
+eol 1822d0 code 0x25: length mismatch
+eol 1822dc code 0x26: data mismatch
+eol 1822fc CRC of the received data
+eol 182306 the CRC after the data
+eol 18230c code 0x27: CRC mismatch
+func 182314 lance_test_wait_transmit
+note 182314
+| Waits for a transmission to complete.  Saves the registers it uses.
+func 182320 lance_test_wait_transmit_body
+note 182320
+| Waits, with the LANCE interrupt enabled, until the transmit interrupt
+| count at +0x50 passes the count seen at +0x52, then walks the
+| transmitted descriptors up to the one with ENP.  Returns d0 = 0, or
+| 0x2a (no transmit interrupt), 0x29 (a descriptor still owned by the
+| LANCE), 0x28 (ERR set in a descriptor), 0x2b (the interrupt handler
+| recorded an error).
+eol 18232c allow level 3 (LANCE) and up
+eol 182334 transmit interrupts > seen?
+eol 18234e code 0x2b: LANCE error
+eol 182354 code 0x2a: transmit timeout
+eol 182366 wait for OWN to clear
+eol 182378 code 0x2b: LANCE error
+eol 18237e code 0x29: descriptor still owned
+eol 18238c TMD1 ERR
+eol 182392 code 0x28: transmit error
+eol 18239a ENP: last descriptor of the frame
+func 1823ac lance_test_wait_receive
+note 1823ac
+| Waits for a frame to be received.  Saves the registers it uses.
+func 1823b8 lance_test_wait_receive_body
+note 1823b8
+| Waits, with the LANCE interrupt enabled, until the receive interrupt
+| count at +0x4c passes the count seen at +0x4e, then walks the received
+| descriptors up to the one with ENP.  Returns d0 = 0, or 0x24 (no
+| receive interrupt), 0x23 (a descriptor still owned by the LANCE), 0x22
+| (a receive error), 0x2b (the interrupt handler recorded an error).
+eol 1823c4 allow level 3 (LANCE) and up
+eol 1823ca receive interrupts > seen?
+eol 1823e4 code 0x2b: LANCE error
+eol 1823ea code 0x24: receive timeout
+eol 1823fc wait for OWN to clear
+eol 18240e code 0x2b: LANCE error
+eol 182412 code 0x23: descriptor still owned
+eol 18241e RMD1 ERR
+eol 182424 OFLO
+eol 18242a with ENP
+eol 182430 code 0x22: receive error
+eol 182438 ENP: last descriptor of the frame
+func 18244a lance_test_stop
+note 18244a
+| Stops the LANCE.  Saves the registers it uses.
+func 182456 lance_test_stop_body
+note 182456
+| Reads CSR0, writes STOP and checks that it reads back (code 0x2c if
+| not).  If ERR was set in CSR0, its error bits (15-8) are added to the
+| error bits at +0x5c and the code is 0x2b; otherwise the LANCE vector
+| (0x5f) is pointed back to the unexpected handler and d0 = 0.
+eol 182464 d2 = CSR0 before stopping
+eol 182468 CSR0 = STOP
+eol 182474 code 0x2c: did not stop
+eol 182478 ERR?
+eol 18248e code 0x2b: LANCE error
+eol 182492 vector 0x5f: unexpected
+func 18249e lance_test_wait_desc_free
+note 18249e
+| Waits for the LANCE to give up a descriptor.  Argument (a6 frame):
+| 4(a6) = the descriptor.  Saves the registers it uses.
+func 1824aa lance_test_wait_desc_free_body
+note 1824aa
+| Waits up to ten times 1000 delay units for OWN to clear.  Returns d0 =
+| 0, or 1 if the LANCE still owns the descriptor.
+eol 1824b4 OWN
+func 1824ce lance_test_crc_mode
+note 1824ce
+| Tells how the CRC is handled in the current MODE.  Saves a0-a1.
+func 1824da lance_test_crc_mode_body
+note 1824da
+| Returns d1 = 3 if not in loopback, 2 in loopback with the LANCE
+| generating the CRC (the receive buffer holds the CRC, which the CPU
+| checks), 1 in loopback with DTCR (the CPU appends the CRC).  Bit 0
+| clear means the CRC must be checked by the CPU.  d0 = 0.
+eol 1824e8 MODE LOOP
+eol 1824ee MODE DTCR
+func 1824fe lance_test_sw_crc
+note 1824fe
+| Returns d0 = 1 (Z clear) if the CPU must append the CRC to transmitted
+| frames (loopback with DTCR), else d0 = 0.  Saves a0.
+func 18250a lance_test_sw_crc_body
+func 182522 lance_test_fill_data
+note 182522
+| Fills the data of a frame.  Arguments (a6 frame): 4(a6) = the data
+| length, 8(a6) = the fill byte, 12(a6) = the frame (the data starts at
+| +12), 16(a6) = the CRC initial value.  Saves the registers it uses.
+func 18252e lance_test_fill_data_body
+note 18252e
+| Fills the data with the fill byte and, when the CPU must supply the
+| CRC, returns d1 = the CRC of the whole frame (header and data).
+| Returns d0 = 0.
+eol 182544 software CRC?
+eol 182560 d1 = CRC of the frame
+
+# --------------------------------------------------------------------------
+# The serial port tests 30-34.
+
+func 18256e test_serial_formats
+note 18256e
+| Test 30: serial character formats.  Saves the registers it uses and
+| calls the body.
+|
+| The serial tests 30-34 run from the RAM copy of the ROM, on all eight
+| ports, normally with the channels in local loopback.  Each failing
+| port's entry in test_uart_blocks records why (+0x1c the step, +0x1d the
+| code, +0x1e the expected and +0x1f the actual value), and
+| ports_test_record_failures turns the bitmap of failing ports into the
+| result: code 1 in manufacturing mode, 0x15 if all ports have failed,
+| otherwise a pass with the bitmap in d6 bits 7-0.
+func 18257a test_serial_formats_body
+note 18257a
+| Runs every port in local loopback with five character formats (the
+| port specifications at 0x1836be: MR1 0x1f, 0x1b, 0x12, 0x0d, 0x00, from
+| multidrop/8 bits down to 5 bits with parity), sending four characters
+| and checking the data, masked to the character size, and the receive
+| status against the table at 0x183704 (0x21 in the first format: the
+| A/D bit of multidrop mode, then 0x01).  The whole test runs twice (a6
+| is the pass flag; d6 bits 7-0 are cleared before the second pass).
+| Failing ports: step 1 timeout, 2 data, 3 status.
+eol 18257a a6: pass flag
+eol 182586 five formats
+eol 182588 expected status per format
+eol 182590 data mask: 8 bits
+eol 1825bc four characters
+eol 1825d2 send and receive
+eol 1825e0 step 1: timeout
+eol 1825f6 data correct?
+eol 18260a step 2: data mismatch (0x13)
+eol 182614 status, less TxEMT and TxRDY
+eol 18262c step 3: status mismatch (0x14)
+eol 18264c record failures
+eol 18265a one data bit fewer
+eol 182672 second pass
+eol 18267e reset the ports
+func 182688 test_serial_break
+note 182688
+| Test 31: serial break detection.  Saves the registers it uses and
+| calls the body.
+func 182694 test_serial_break_body
+note 182694
+| Runs every port in local loopback with CR 0x65 (start break, enable
+| transmitter and receiver) and expects one received character 0 with
+| the status "received break" and RxRDY (0x81).  Failing ports: step 1
+| timeout, 2 wrong status, 3 nonzero character.
+eol 182696 port specification: CR 0x65
+eol 1826b4 one character
+eol 1826e4 step 1: timeout
+eol 1826f8 received break + RxRDY?
+eol 1826fe step 2: no break status (0x14)
+eol 182720 step 3: character not 0 (0x13)
+eol 18274e record failures
+func 182762 test_serial_framing
+note 182762
+| Test 32: serial framing error detection.  Saves the registers it uses
+| and calls the body.
+func 18276e test_serial_framing_body
+note 18276e
+| Runs only in manufacturing mode, or after a restart if the system
+| image set bit 1 of parameter block +0x3e (external loopback
+| connectors fitted, probably), since it uses the normal channel mode:
+| each port transmits two characters at a different speed than it
+| receives (CSR 0xbc) and must see a framing error.  Failing ports: step
+| 1 timeout, 2 no framing error.
+eol 182788 +0x3e bit 1: external loopback
+eol 182794 port specification: CSR 0xbc
+eol 1827b2 two characters
+eol 1827ce start the port
+eol 1827e4 wait for the transmission
+eol 1827f0 step 1: timeout
+eol 1827fa let the characters arrive
+eol 182810 framing error expected
+eol 18281c step 2: no framing error (0x14)
+func 18285a test_serial_overrun
+note 18285a
+| Test 33: serial receiver FIFO and overrun.  Saves the registers it
+| uses and calls the body.
+func 182866 test_serial_overrun_body
+note 182866
+| For two port specifications (MR1 0x47, interrupt on FIFO full, and MR1
+| 0x07), each port sends five characters with only its transmit
+| interrupt output enabled, so that the receiver overruns, then enables
+| the receive interrupt output.  It expects 2 (first pass) or 4 (second)
+| characters, the first two correct, with the status "overrun" and
+| RxRDY.  Failing ports: step 1 timeout, 2 wrong count (0x16), 3 data,
+| 4 status.
+eol 182868 port specifications: MR1 0x47, 0x07
+eol 18288a five characters
+eol 1828a6 OP3 C/T only on DUART0 and DUART2
+eol 1828ca channel B: TxRDYB on OP7
+eol 1828d6 channel A: TxRDYA on OP6
+eol 1828da CR: reset MR pointer
+eol 1828e0 MR1
+eol 1828e6 MR2
+eol 1828ec CSR
+eol 1828f2 CR: disable Tx and Rx
+eol 1828f8 CR: reset break change interrupt
+eol 1828fe CR: reset error status
+eol 182904 CR: reset transmitter
+eol 18290a CR: reset receiver
+eol 182910 CR from the specification
+eol 182916 OPCR: transmit interrupt only
+eol 182926 wait for the transmission
+eol 182934 step 1: timeout
+eol 18293e let the receiver overrun
+eol 182970 channel B: RxRDYB on OP5
+eol 18297c channel A: RxRDYA on OP4
+eol 182980 OPCR: receive interrupt now
+eol 182990 wait for the characters
+eol 18299e first pass: 2 characters
+eol 1829a2 second pass: 4 characters
+eol 1829ae step 2: wrong count (0x16)
+eol 1829d4 step 3: data mismatch (0x13)
+eol 1829ea overrun + RxRDY expected
+eol 182a0a step 4: status mismatch (0x14)
+eol 182a2a record failures
+func 182a52 test_serial_baud_rates
+note 182a52
+| Test 34: serial baud rates.  Saves the registers it uses and calls the
+| body.
+func 182a5e test_serial_baud_rates_body
+note 182a5e
+| For five speeds (port specifications at 0x1836eb: CSR 0xbb, 0x99,
+| 0x88, 0x66, 0x55, 9600 down to 600 baud), all eight ports send 0xfe
+| characters in local loopback at once while the DUART1 timer interrupt
+| counts at 0x9902; after twelve timer interrupts each port must have
+| received a number of characters between the limits in the table at
+| 0x1836a0 (maximum, minimum per speed), and the data must be correct.
+|   code 1  the timer interrupts did not arrive
+| Failing ports: step 2 too few, 3 too many, 4 wrong data.
+eol 182a5e limits per speed (maximum, minimum)
+eol 182a64 port specifications
+eol 182a6a five speeds
+eol 182a86 0xfe characters per port
+eol 182aba start the port
+eol 182ad6 DUART1 OPCR: OP3 from the OPR
+eol 182adc DUART1 stop counter command
+eol 182ae0 vector 0x57: DUART1 timer, counts 0x9902
+eol 182ae8 DUART1 ACR: timer mode, clock IP2
+eol 182aee DUART1 timer preset 0x47f3
+eol 182afa DUART1 start counter
+eol 182afe OPCR: OP3-OP7 all interrupt outputs
+eol 182b0e timeout
+eol 182b20 code 1: no timer interrupts
+eol 182b2a twelve interrupts yet?
+eol 182b40 characters received
+eol 182b4e step 2: too few characters
+eol 182b6e step 3: too many characters
+eol 182b84 check only what was received
+eol 182ba4 step 4: data mismatch
+eol 182bbc record failures
+eol 182be6 vector 0x57: unexpected
+
+# --------------------------------------------------------------------------
+# Serial port test helpers.
+
+func 182bfa ports_test_init
+note 182bfa
+| Sets up the port table.  Argument (a6 frame): 4(a6) = the port
+| specification.  Saves the registers it uses.
+func 182c06 ports_test_init_body
+note 182c06
+| A port specification is five bytes: MR1, MR2, CSR, CR, OPCR.  The
+| table test_uart_blocks (0x8000) has eight entries of 0x20 bytes:
+|   +0x00 the channel base address    +0x04 the transmit data (0x100)
+|   +0x08 the received (character, status) pairs (0x200 bytes)
+|   +0x0c the port specification      +0x10 characters to send
+|   +0x14 characters sent             +0x18 characters received
+|   +0x1c the failing step            +0x1d the failure code
+|   +0x1e the expected value          +0x1f the actual value
+| Builds the eight port table entries with the given specification,
+| clears their buffers, resets each channel, sets ACR 0xc0 on each DUART
+| (baud rate set 2), and installs the port interrupt handlers: vectors
+| 0x48-0x4f (irq_test_tx0 + 6n, transmit) and 0x68-0x6f (irq_test_rx0
+| + 6n, receive) for port n.  Returns d0 = 0, d1 = test_uart_blocks.
+eol 182c26 channel base
+eol 182c28 transmit data
+eol 182c2a received pairs
+eol 182c2c port specification
+eol 182c6c mask of ports present
+eol 182c7e not present
+eol 182c9c CR: disable Tx and Rx
+eol 182ca0 CR: reset break change interrupt
+eol 182ca4 CR: reset error status
+eol 182ca8 CR: reset transmitter
+eol 182cac CR: reset receiver
+eol 182cb6 ACR: baud rate set 2, timer, clock IP2
+eol 182cc8 vectors 0x48-0x4f: transmit
+eol 182ccc vectors 0x68-0x6f: receive
+func 182d0c port_test_start
+note 182d0c
+| Starts a port.  Argument (a6 frame): 4(a6) = the port table entry.
+| Saves the registers it uses.
+func 182d18 port_test_start_body
+note 182d18
+| Programs the channel from the port's specification: MR1, MR2 (with the
+| channel mode bits cleared, i.e. normal mode instead of local loopback,
+| in manufacturing mode or when the system image set bit 1 of parameter
+| block +0x3e), CSR, the channel resets, CR; then the OPCR from the
+| specification (without OP3 C/T on DUART1 and DUART3) plus the
+| channel's RxRDY and TxRDY interrupt outputs (OP4/OP6 for channel A,
+| OP5/OP7 for channel B).  Returns d0 = 0.
+eol 182d24 CR: reset MR pointer
+eol 182d2a MR1
+eol 182d42 +0x3e bit 1: external loopback
+eol 182d4e MR2 in normal mode
+eol 182d58 MR2 as specified (local loopback)
+eol 182d5e CSR
+eol 182d68 CR: disable Tx and Rx
+eol 182d6c CR: reset error status
+eol 182d70 CR: reset break change interrupt
+eol 182d74 CR: reset transmitter
+eol 182d78 CR: reset receiver
+eol 182d7c CR from the specification
+eol 182d88 OPCR from the specification
+eol 182da4 no OP3 C/T on DUART1 and DUART3
+eol 182db0 channel A: RxRDYA, TxRDYA
+eol 182db6 channel B: RxRDYB, TxRDYB
+eol 182dc0 OPCR
+func 182dc8 port_test_fill_tx
+note 182dc8
+| Prepares the transmit data of a port.  Arguments (a6 frame): 4(a6) =
+| the port table entry, 8(a6) = the number of characters.  Saves a0.
+func 182dd4 port_test_fill_tx_body
+note 182dd4
+| Sets the count and fills the transmit data with 1, 2, 3, ..., except
+| that the 19th character (0x13, XOFF) is replaced by 0.  Returns d0 = 0.
+eol 182df6 no XOFF in the data
+func 182dfe port_test_wait_tx
+note 182dfe
+| Waits for a port to send its characters.  Arguments (a6 frame): 4(a6)
+| = the port table entry, 8(a6) = the timeout.  Saves the registers it
+| uses.
+func 182e0a port_test_wait_tx_body
+note 182e0a
+| Waits, with all interrupts enabled, until the sent count reaches the
+| count to send.  Returns d0 = 0, or 0x11 (also stored at +0x1d) on a
+| timeout.
+eol 182e2e code 0x11: transmit timeout
+func 182e3a port_test_wait_rx
+note 182e3a
+| Waits for a port to receive its characters.  Arguments (a6 frame):
+| 4(a6) = the port table entry, 8(a6) = the timeout.  Saves the
+| registers it uses.
+func 182e46 port_test_wait_rx_body
+note 182e46
+| Waits, with interrupts at level 5 and up enabled, until the received
+| count reaches the count to send.  Returns d0 = 0, or 0x12 (also stored
+| at +0x1d) on a timeout.
+eol 182e6a code 0x12: receive timeout
+func 182e76 port_test_check_data
+note 182e76
+| Checks the received data of a port.  Arguments (a6 frame): 4(a6) = the
+| expected receive status, 8(a6) = the port table entry.  Saves the
+| registers it uses.
+func 182e82 port_test_check_data_body
+note 182e82
+| Compares the received characters with the transmit data and each
+| status (less TxEMT and TxRDY) with the expected status.  Returns d0 =
+| 0, 0x13 (data) or 0x14 (status), with the code, the expected and the
+| actual value stored at +0x1d-+0x1f.
+eol 182e9c status, less TxEMT and TxRDY
+eol 182eb4 code 0x13: data mismatch
+eol 182ec4 code 0x14: status mismatch
+func 182ece ports_test_record_failures
+note 182ece
+| Records the bitmap of failing ports.  Argument (a6 frame): 4(a6) = the
+| bitmap.  In manufacturing mode any failure returns d0 = 1.  Otherwise
+| the bitmap is added to d6 bits 7-0, and d0 = 0x15 if then all eight
+| ports have failed, else 0.
+eol 182eda code 1 (manufacturing mode)
+eol 182ede d6 bits 7-0: port failures
+eol 182ee6 code 0x15: every port failed
+func 182eee port_test_run
+note 182eee
+| Starts a port and waits for it to send and receive its characters.
+| Arguments (a6 frame): 4(a6) = the port table entry, 8(a6) = the
+| timeout.  Returns d0 = 0, 0x11 or 0x12.
+func 182f32 ports_test_reset
+note 182f32
+| Stops all the ports.  Saves the registers it uses.
+func 182f3e ports_test_reset_body
+note 182f3e
+| Disables each channel, empties its receive FIFO and points the port
+| interrupt vectors (0x48-0x4f, 0x68-0x6f) back to the unexpected
+| handler.
+eol 182f62 CR: disable Tx and Rx
+eol 182f6a empty the receive FIFO
+
+# --------------------------------------------------------------------------
+# Small helpers.
+
+func 182f8c delay_us
+note 182f8c
+| Busy-waits for d0 units (about a microsecond each, probably): loops
+| d0 * 10 / 15 - 17 times.  d0 must be below 0x10000.  Returns d0 = 0.
+func 182fa2 delay_ms
+note 182fa2
+| Busy-waits for d0 times delay_us(1000) (about d0 milliseconds).
+| Saves d2.
+func 182fae delay_ms_body
+func 182fbe nvram_write_byte
+note 182fbe
+| Writes an NVRAM byte.  Arguments (a6 frame): 4(a6) = the NVRAM address,
+| 8(a6) = the value.  Saves the registers it uses.
+func 182fca nvram_write_byte_body
+note 182fca
+| Writes the value, each write preceded by a pulse of DUART1 OP2
+| (probably the NVRAM write enable) and followed by a 10 ms delay.  If
+| the byte already holds the value it is not written, except in
+| manufacturing mode.  In manufacturing mode with the defaults being
+| restored (d7 bit 26) the complement is written first, and in
+| manufacturing mode every write is verified: d0 = 1, d1 = the bits in
+| error, if one does not take.  Otherwise d0 = 0.
+eol 182fdc not manufacturing mode:
+eol 182fde skip if already equal
+eol 182ff0 write the complement, then the value
+eol 182ffa DUART1 OP2 pulse: NVRAM write enable?
+eol 18300c verify only in manufacturing mode
+eol 18301c code 1: NVRAM write failed
+func 183028 crc32_frame
+note 183028
+| Computes the Ethernet CRC of a frame in the LANCE's byte order.
+| Arguments (a6 frame): 4(a6) = the frame, 8(a6) = its length (even),
+| 12(a6) = the initial value (-1).  Saves the registers it uses.
+func 183034 crc32_frame_body
+note 183034
+| Processes the bytes of each word low byte first (the order in which
+| the LANCE sends them without BSWP), four bits at a time with the table
+| at 0x1835f6.  Returns d1 = the complemented CRC with its halves
+| swapped, as it lies in memory after the frame, d0 = 0.
+eol 183048 odd byte first
+eol 18306a then the even byte
+func 18309a ram_top
+note 18309a
+| Returns d1 = the address of the last byte of RAM.  Saves a6.
+func 1830a6 ram_top_body
+note 1830a6
+| Clears a6 so that ram_top_stackless returns with rts.
+label 1830aa ram_top_stackless
+note 1830aa
+| Returns d1 = the address of the last byte of RAM: 0x7ffff (512 KB), or
+| 0x5ffff (384 KB) if DUART1 IP4 is high and DUART2 IP6 is low.  d0 = 0.
+| Without a stack: returns with "jmp (a6)" if a6 is nonzero, else rts.
+eol 1830aa 512 KB
+eol 1830b6 DUART1 IP4 high and
+eol 1830c2 DUART2 IP6 low:
+eol 1830c8 384 KB
+eol 1830d4 stackless return
+func 1830da param_block_addr
+note 1830da
+| Returns d1 = the address of the parameter block, 0xff bytes below the
+| top of RAM (0x7ff00 or 0x5ff00).  Saves the registers it uses.
+func 1830e6 param_block_addr_body
+note 1830e6
+| Clears a6 so that param_block_addr_stackless returns with rts.
+label 1830ea param_block_addr_stackless
+note 1830ea
+| Returns d1 = the address of the parameter block (the top of RAM less
+| 0xff), d0 = 0.  Without a stack: calls ram_top_stackless with a2
+| holding the return address, then returns with "jmp (a6)" if a6 is
+| nonzero, else rts (the code continues at 0x1830f6).
+eol 1830ec continue at 0x1830f6
+
+# --------------------------------------------------------------------------
+# Refinements of the tables.
+
+eol 18370a 01 test_cpu_registers (stackless)
+eol 18370e 02 test_ram_at_zero (stackless)
+eol 183712 03 test_ram (stackless)
+eol 183716 04 test_ram_march (stackless)
+eol 18371a 05 test_spurious_interrupts (stackless)
+eol 18371e 06 test_duart0_timer (stackless)
+eol 183722 07 test_lance_registers
+eol 183726 08 test_watchdog_reset (stackless)
+eol 18372a 09 test_duart1_timer
+eol 18372e 10 test_copy_rom_to_ram
+eol 183732 11 test_rom_crc
+eol 183736 12 test_enet_prom
+eol 18373a 13 test_parity
+eol 18373e 14 test_nvram_write
+eol 183742 15 test_nvram_defaults
+eol 183746 16 test_nvram_checksums
+eol 18374a 17 test_modem_signals
+eol 18374e 18 test_rts_cts
+eol 183752 21 test_lance_loopback (RAM)
+eol 183756 22 test_lance_address_filter (RAM)
+eol 18375a 23 test_lance_collision (RAM)
+eol 18375e 24 test_lance_promiscuous_swcrc (RAM)
+eol 183762 25 test_lance_promiscuous (RAM)
+eol 183766 26 test_lance_crc_error (RAM)
+eol 18376a 27 test_lance_byte_swap (RAM)
+eol 18376e 28 test_lance_multicast (RAM)
+eol 183772 29 test_enet_external_loopback (RAM)
+eol 183776 30 test_serial_formats (RAM)
+eol 18377a 31 test_serial_break (RAM)
+eol 18377e 32 test_serial_framing (RAM)
+eol 183782 33 test_serial_overrun (RAM)
+eol 183786 34 test_serial_baud_rates (RAM)
+eol 18378a 38 test_system_exerciser (RAM)

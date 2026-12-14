@@ -1,0 +1,67 @@
+% commands.tex - chapter: the command interface
+
+\chapter{The Command Interface}
+\label{ch:commands}
+
+\section{Commands}
+
+The ``\code{Local>}'' command line offers BACKWARDS, BROADCAST, CLEAR, CONNECT, DEFINE,
+DISCONNECT, FORWARDS, HELP, INITIALIZE, LIST, LOCK, LOGOUT, MONITOR, PURGE, REMOVE, RESUME, SET,
+SHOW, TEST and ZERO.  Two more are undocumented: CRASH, which bugchecks the server (code
+\code{0x300}), and ODT, which enters the boot ROM's debugger from the console port when ODT is
+enabled.  DEC deliberately kept ODT out of customer documentation.  SET changes the running
+values, DEFINE the values kept in NVRAM, and LIST shows the NVRAM values.
+
+\section{The grammar}
+
+The interpreter (\code{0x1b43e}) converts the line to upper case outside quotation marks and runs
+it through a grammar of state tables in the manner of the RSX and VMS TPARSE facility, rooted at
+\code{0x3756}.  Each transition begins with a word: the type in the high byte and flags in the
+low byte.
+
+\begin{center}
+\begin{tabularx}{\linewidth}{lL}
+\toprule
+Type & Matches \\
+\midrule
+below \code{0x80} & that character \\
+\code{0x80} & anything (always) \\
+\code{0x84} & a keyword, stored with its minimum abbreviation \\
+\code{0x88} & a name \\
+\code{0x8c} & blanks \\
+\code{0x90} & the end of the line \\
+\code{0x94}, \code{0x98} & a decimal or a hexadecimal number \\
+\code{0x9c} & a sub-grammar \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The flags say which fields follow, in this order: \code{0x10} a word argument, \code{0x01} an
+action routine, \code{0x02} a mask, \code{0x04} an address (with a mask, the mask is ORed into
+the word at the address, usually the command flags; without one, the address receives the
+number), \code{0x08} the next state (0 to accept); \code{0x20} marks the last transition of a
+state.  SET and DEFINE PORT run the grammar twice: once to check the syntax, then once for each
+port named, storing the values.
+
+The syntax these tables define is listed in \code{docs/command-syntax.txt}, made from them by an
+in-house tool: each command as a tree of keywords, with their minimum abbreviations, and
+arguments, and the action routines each path calls.
+
+\section{Displays and messages}
+
+SHOW, LIST and MONITOR displays are produced one line at a time: each line's completion routine
+builds the next, so a long display never holds up the server.  MONITOR repeats a display every
+few seconds with the screen cleared.
+
+Messages are printed by a formatter (\code{0x1be16}) whose directives are those of the ROM's
+formatter plus zero-filled decimal, tab, carriage return and line feed, and directives that
+insert the $n$th word of a phrase table or of the keyword tables.  Messages are numbered, for
+example ``\code{Local -703- Value invalid or out of range}'', which DEC's design gives as a help
+for users in non-English speaking countries.
+
+\section{HELP}
+
+About 64~KB of the image is the HELP text: 123 topics reached through a table at
+\code{0x212dc}, each a series of lines made of a column byte and the text, with control bytes for
+page breaks and subtopic lists, and a tutorial.  An in-house tool extracts it;
+\code{docs/help-text.txt} is the result.

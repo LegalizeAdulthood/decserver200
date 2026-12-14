@@ -1,0 +1,74 @@
+% lat.tex - chapter: LAT
+
+\chapter{LAT}
+\label{ch:lat}
+
+The system image implements LAT version~5.1 (Ethernet type \code{0x6004}; all multi-byte fields
+little-endian), both the terminal side (users connecting to services) and host-initiated
+connections to the server's ports and services.
+
+\section{The directory}
+
+Every multicast timer period, if announcements are enabled, the server sends a service
+announcement (message type \code{0x28}) to \code{09-00-2B-00-00-0F}: its name, identification,
+group codes and services, each with a rating.  A local service's rating is $105 + 150 \times
+\textit{free}/\textit{ports}$, or, when no port is free and queueing is allowed, $90 \times
+\textit{room}/\textit{limit}$.  Received announcements build the lists of nodes and services that
+SHOW NODES and SHOW SERVICES display; nodes that stop announcing age out after some minutes.
+
+\section{Virtual circuits}
+
+A virtual circuit carries all the sessions between the server and one host.  Its messages are
+Start, Run and Stop; the message type's bits 7--2 give the kind (0 Run, 1 Start, 2 Stop), bit~1
+says the sender is the master, and bit~0 asks for a response.  The header holds the number of
+slots, the destination and source circuit identifiers, and a sequence and an acknowledgment
+number.  The Start message carries the maximum message size, protocol version and ECO, maximum
+slots, data link buffers, the circuit timer (from the server parameters, in 10~ms units) and
+keep-alive timer, facility number, product type and version, and the node names.  A circuit is
+retransmitted up to the retransmit limit; up to 16 circuits are supported.  Its states and
+events are driven by a table (\code{0x3d74}) through a common state machine routine
+(\code{0xa654}): each row holds, per event, the new state in the high byte and an action routine
+in the low 24 bits.
+
+\section{Slots}
+
+A Run message carries slots of up to 250 bytes, each with a four-byte header: destination and
+source slot, byte count, and the type in the high nibble with credits in the low nibble:
+
+\begin{center}
+\begin{tabular}{ll}
+\toprule
+Type & Slot \\
+\midrule
+\code{0x0} & Data-A: user data \\
+\code{0x9} & Start: open a session (service name, port name, parameters) \\
+\code{0xa} & Data-B: port characteristics (speeds, parity, flow control characters), break \\
+\code{0xb} & Attention \\
+\code{0xc} & Reject, with a reason \\
+\code{0xd} & Stop, with a reason \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Flow control is by credits.  A slot identifier is $(\textit{port}-1)\times 8+\textit{session}$.
+The session state machine uses the table at \code{0x3d90}.  Reasons are translated into the
+user's messages (``no such service'', ``bad password'', \ldots).
+
+\section{Queued access and solicitation}
+
+Command (\code{0x30}), Status (\code{0x34}), Solicit Information (\code{0x38}) and Response
+Information (\code{0x3c}) messages carry connection requests from hosts to the server's ports and
+the queue of requests that wait for a busy port (SHOW QUEUE, REMOVE QUEUE).
+
+\section{Structures}
+
+\begin{description}
+\item[Virtual circuit] (\code{0x50} bytes): node, transmit descriptor and frame, local and remote
+  identifiers, state, sequence numbers, timers, retries, reject queue, flags, slot list.
+\item[Slot] (\code{0x27e} bytes): circuit, node, state, slot identifiers, credits, service and
+  port names, double receive buffers.
+\item[Node] (\code{0x68} bytes): name, state, Ethernet address, protocol version, frame size,
+  services, and a block of counters.
+\item[Service]: name, identification, rating, flags, authorized ports, password.
+\item[Request] (\code{0x24} bytes): a queued-access request with its retries and state.
+\end{description}

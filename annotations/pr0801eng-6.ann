@@ -1,0 +1,2060 @@
+#
+#  pr0801eng-6.ann - annotations for PR0801ENG.SYS, 0x18000-0x1e9c4: SHOW displays, TEST and INITIALIZE commands, command interpreter and HELP, message formatter, MOP remote console and loopback, session management (TD/SMP)
+#
+# Copyright (c) 2026 Large Scale Systems Museum
+# By Dave McGuire <mcguire@lssmuseum.org>
+#
+
+data 1835c 18386 struct:p,b,b
+data 18386 183ae ptr
+data 183ae 183ae byte
+func 183ae disp_counters_start
+func 185ea cnt_item_long
+func 185f2 cnt_item_ram_long
+func 18600 cnt_item_sum_errors
+func 18636 cnt_item_bits_b
+func 1863e cnt_item_bits_a
+func 1865a cnt_bit_masked
+func 1866a cnt_bit_nonzero
+func 1867e cnt_bit_zero
+func 18682 cnt_item_sum_overruns
+data 1a7fc 1a87c struct:c,w,b,b
+data 1a87c 1a880 long
+data 1a880 1a940 struct:c,w,b,b
+data 1a940 1a944 long
+data 1a944 1a974 struct:c,w,b,b
+data 1a974 1a978 long
+data 1a978 1a9a8 struct:c,w,b,b
+data 1a9a8 1a9ac long
+data 1a9ac 1a9ec struct:c,w,b,b
+data 1a9ec 1a9f0 long
+data 1a9f0 1aa38 struct:c,w,b,b
+data 1aa38 1aa3c long
+data 1aa3c 1aa54 struct:c,w,b,b
+data 1aa54 1aa64 long
+data 1aa64 1aaa0 struct:c
+data 1aaa0 1aaa4 long
+data 1aaa4 1aadc struct:c,w,b,b
+data 1aadc 1aae0 long
+data 1aae0 1ab2c struct:c
+data 1ab2c 1ab3c struct:c
+data 1ab3c 1ab40 long
+data 1ab40 1abb8 struct:c,w
+data 1abb8 1abbc long
+data 1abbc 1abca word
+data 1abca 1ac06 struct:c,w
+data 1ac06 1ac0a long
+data 1ac0a 1ac46 struct:c,w
+data 1ac46 1ac4a long
+data 1ac4a 1ac86 struct:c,w
+data 1ac86 1ac8a long
+jtab 1b59e 9 l
+jtab 1b61a 8 l
+data 1c5fe 1c63e ptr
+data 1c63e 1c64c word
+func 1c64c parse_decimal_arg
+data 1c72a 1c742 word
+func 1c96a mop_rc_request_id
+func 1cb32 mop_rc_request_counters
+func 1ccda mop_rc_enter_mop
+func 1cd60 mop_rc_reserve_console
+func 1cf4c mop_rc_console_command
+func 1d0e4 mop_rc_release_console
+data 1cac4 1cb32 byte
+data 1cc22 1cc34 byte
+data 1cec0 1cf4c byte
+data 1d240 1d246 byte
+data 1d246 1d24c ascii
+data 1d24c 1d2ac struct:w,c
+data 1d2ac 1d2e0 struct:w,c
+data 1d2e0 1d2e8 byte
+data 1d2e8 1d2ec ascii
+data 1d2ec 1d2fe ascii
+jtab 1e08a 4 l
+entry 1a536
+entry 1ac8a
+entry 1ad2e
+entry 1ae06
+entry 1ae28
+entry 1ae44
+entry 1ae60
+entry 1b372
+entry 1b3b2
+entry 1ddb6
+entry 1ddba
+entry 1e160
+entry 1e4f8
+entry 1e522
+entry 1e532
+
+# ---- RAM variables used throughout this region
+equ cmd_flags_lo fbd Low byte of cmd_flags
+equ uptime_seconds b62 Seconds since the server started
+equ display_busy_ports 1188 Bit n-1 set: port n has a display active
+
+# ---- 0x18000-0x1835c: helpers of the node and service displays
+func 18096 svc_fmt_line_args
+note 18096
+| Saves d3, d4 and a6 and calls svc_fmt_line_args_1.
+func 180a2 svc_fmt_line_args_1
+note 180a2
+| Builds the argument vector at msg_args for one line of a service (or
+| node) display and selects its format in a1.  a0: the service entry
+| (+8 counted name, +0x19 state, +0x51 rating or session number, +0x56
+| identification string).  d0 nonzero selects the formats with an extra
+| decimal field.  d2 bit 1: show all states.  When the entry has a
+| nonzero +0x51 the state is "Connected"; otherwise the state text comes
+| from the table at 0x20402 (Reachable, Unknown, Unreachable, ...)
+| indexed by +0x19 minus 1.  Entries of states 3-5 are suppressed
+| (a1 = the empty format) unless d2 bit 1 is set.
+eol 180b4 nonzero: connected, show the number
+eol 180de state text table (Reachable/Unknown/...)
+eol 1811e identification string, truncated to 0x2f
+func 1812a svc_check_selected
+note 1812a
+| Saves d3 and d4 and calls svc_check_selected_1.
+func 18136 svc_check_selected_1
+note 18136
+| Decides whether the entry a0 is suppressed from the display of port
+| a4 (+8 port number): the port must be in the entry's port mask (+0x5a,
+| bit port-1; port 9, the remote console, is always allowed) and the
+| state +0x19 must match the qualifiers in d2.  Sets d2 bit 3 when the
+| entry is not to be shown.
+eol 1814a port in the entry's authorized ports?
+eol 1817a suppress this entry
+func 18180 node_svc_status
+note 18180
+| Saves d1, d5, a3 and a6 and calls node_svc_status_1.
+func 1818c node_svc_status_1
+note 1818c
+| Finds the best state of the services offered by the node a0 (+0x1a a
+| first service, +0x22 a chain of blocks of four service pointers at
+| +0xc) for the display of port a4, through svc_state_rank.  Puts the
+| node name (+8) and the state text from the table at 0x205ec
+| (Unavailable, Unknown, Available, Connected) into msg_args; for
+| "Connected" (rank 3) also the session count from +0x2a.  d2 bit 3 is
+| left set when no service of the node may be shown.
+eol 181e2 next block of the chain
+eol 18206 Unavailable/Unknown/Available/Connected
+func 18216 svc_state_rank
+note 18216
+| Saves d3 and d4 and calls svc_state_rank_1.
+func 18222 svc_state_rank_1
+note 18222
+| Ranks the service a6 for the port a4: returns d0 = 3 when the node a0
+| has sessions (+0x2a), 2 when the service state +0x19 is 1 or 6, 1 when
+| it is 2, and leaves d0 alone otherwise.  Clears d2 bit 3 when the port
+| may see the service.
+func 1827a node_svc_display_call
+note 1827a
+| Calls sub_00b20c(a0, port) for the entry a0, with the port a4, or 0
+| when d2 bit 1 (all) is set.  Saves a2.
+func 182aa svc_put_rating
+note 182aa
+| Stores the byte d6 of the entry a0's rating table into the low byte of
+| the argument slot (a2): from the table at (+0x5e) when +0x5d bit 0 is
+| set, otherwise from the bytes at +0x5e.
+func 182ca display_free_context
+note 182ca
+| Frees the display context at a5 with sub_00f632 (a3 = 8(a5), a6 =
+| 0xc(a5) are loaded for the caller's completion).
+func 182dc display_fail
+note 182dc
+| Completes a display with carry set (failure): calls (a3) with a0 = a6.
+func 182e2 display_finish
+note 182e2
+| Ends a display: prints an empty line on the port a4 with sub_01be16
+| and the completion routine a3 (argument a6).  If the print cannot be
+| started, calls (a3) with carry set.
+func 18318 copy_counted_string
+note 18318
+| Saves d3, a0 and a6 and calls copy_counted_string_1.
+func 18324 copy_counted_string_1
+note 18324
+| Copies the counted string a6 to cmd_service_name, truncated to d3
+| characters, and stores cmd_service_name (or the empty string if a6 is 0)
+| into the argument slot (a2).  Resets a2 to msg_args.
+label 1835c counter_disp_fields
+note 1835c
+| Seven records {pointer to a format pointer, byte offset of the left
+| value, byte offset of the right value} used by the display at 0x174a2
+| (node counters, probably); offset 0x1c is the time of zeroing, shown as
+| seconds since zeroed (uptime_seconds minus the value).
+label 18386 disp_routines_a
+label 1839a disp_routines_b
+
+# ---- 0x183ae-0x186a8: SHOW/MONITOR COUNTERS
+note 183ae
+| SHOW COUNTERS (server counters): one of the display routines in the
+| table at 0x16d34.  a5 argument list: 4(a5) the port, 8(a5) the
+| completion context.  Allocates a counter block of 0xcc bytes (Ethernet
+| counters filled by sub_00e4ec at +0, a copy of the ten LAT counters
+| from lat_rx_messages at +0x78) and a display context of 0x1e bytes:
+|   +0x00 counter block      +0x04 port         +0x08 next item
+|   +0x0c completion context +0x10 line number  +0x14 counters base
+|   +0x18 phase (0 Ethernet, 1 LAT)             +0x1c cmd_flags copy
+| Prints the server header line (server_header_args, format 0x207be)
+| and continues in counters_next_line as each line completes.
+func 183ba disp_counters_start_1
+eol 183c2 bit 13: MONITOR (repeating)?
+eol 18402 Ethernet counter items
+eol 1842e sub_00e4ec: read the Ethernet counters
+eol 18444 copy the ten LAT counters
+eol 1849c set the completion's done bit
+label 184a8 counters_next_line
+note 184a8
+| Continuation of the counters display, called by the formatter when a
+| line has been sent; a5 = the display context.  Saves all registers.
+func 184b4 counters_next_line_1
+note 184b4
+| Formats the next line of the counters display: calls the item routines
+| of two items (each {routine, word argument in d4}; a4 = counters base,
+| a2 = argument vector) and prints the line with the format from the
+| table 0x1f7ca (Ethernet, ten lines) or 0x1f8ee (LAT, five lines).  At
+| the end of the Ethernet items it switches to the LAT items
+| (lat_counter_items) and prints an empty line; at the end of the LAT
+| items it frees the context and prints a final line with the display
+| completion sub_0162cc.
+eol 184d8 two items per line
+eol 18502 Ethernet line formats
+eol 1850e LAT line formats
+eol 18534 LAT counter items
+note 185ea
+| Counter item: stores the long at offset d4-4 of the counter block.
+note 185f2
+| Counter item: stores the LAT counter at RAM address d4 (from the copy
+| of lat_rx_messages in the counter block).
+note 18600
+| Counter item "Send Failures": the sum of the six send failure counters
+| listed at send_failure_offsets (saturating at 0xffffffff); the counter
+| at offset 0x1c counts only when RAM 0x865 bit 0 is set.
+eol 18614 0x1c counts only with 0x865 bit 0
+note 18636
+| Counter item "Receive Failure Reasons": ten 0/1 digits, one per bit,
+| from the items at rcv_failure_bits.
+note 1863e
+| Counter item "Send Failure Reasons": ten 0/1 digits, one per bit, from
+| the items at send_failure_bits.  Each item is {routine, offset+4}.
+note 1865a
+| Failure reason bit: 1 if the counter at d4 is nonzero, but only when
+| RAM 0x865 bit 0 is set; otherwise 0.
+note 1866a
+| Failure reason bit: 1 if the counter at offset d4 is nonzero.
+note 1867e
+| Failure reason bit that is always 0.
+note 18682
+| Counter item "Receive Failures": the sum of the counters at offsets
+| 0x34 and 0x3c (saturating).
+label 1ab3c display_items_empty
+label 1ab40 eth_counter_items
+note 1ab40
+| SHOW COUNTERS, Ethernet part: pairs of items {routine, word} for the
+| ten lines whose formats are at 0x1f7ca.  The counter block offsets
+| (item word minus 4) are, as the formats show them: 0 seconds since
+| zeroed, 8 bytes received, 0x10 bytes sent, 0x18 frames received, 0x20
+| frames sent, 0x28 multicast bytes received, 0x30 multicast bytes sent,
+| 0x38 multicast frames received, 0x40 multicast frames sent, 0x48 frames
+| sent deferred, 0x50 sent with 1 collision, 0x58 sent with 2 or more
+| collisions, 0x5c unrecognized destination, 0x44 data overrun, 0x54
+| user buffer unavailable, 0x4c system buffer unavailable; the send
+| failure counters are at 4, 0xc, 0x14, 0x1c, 0x24, 0x2c and the receive
+| failure counters at 0x34 and 0x3c (probably; inferred from the order).
+label 1abbc send_failure_offsets
+label 1abca lat_counter_items
+note 1abca
+| SHOW COUNTERS, LAT part: pairs of items for the five lines whose
+| formats are at 0x1f8ee.  lat_rx_messages: 0xaf0 messages received, 0xaf4
+| duplicates received, 0xaf8 messages transmitted, 0xafc illegal
+| messages received, 0xb00 messages retransmitted, 0xb04 illegal slots
+| received, 0xb08 illegal multicasts received, 0xb0c solicitations
+| accepted, 0xb10 solicitations rejected, 0xb14 multiple node addresses.
+label 1ac0a send_failure_bits
+label 1ac4a rcv_failure_bits
+
+# ---- 0x186a8-0x18dec: SHOW/LIST SERVER and its item routines
+equ server_flags 865 Server enabled characteristics bits
+func 186a8 disp_server
+note 186a8
+| SHOW/LIST SERVER [CHARACTERISTICS|STATUS|SUMMARY]: one of the display
+| routines in the table at 0x16d34.  a5 argument list: 4(a5) the port,
+| 8(a5) the completion context.  Saves registers and calls
+| disp_server_1.
+func 186b4 disp_server_1
+note 186b4
+| Allocates a display context of 0x70 bytes and starts the server
+| display through the item display engine (continuation
+| item_display_next), with the item list server_char_items,
+| server_status_items (cmd_flags bit 5) or server_summary_items (bit 2).
+| Display context (also used by the port displays):
+|   +0x00 parent / port block  +0x04 port        +0x08 next item
+|   +0x0c data base (NVRAM)    +0x10 cmd_flags   +0x12 line number
+|   +0x13 output column        +0x14 item list   +0x18 sub-list phase
+|   +0x19 type (1 server, 0 port)                 +0x1a string buffer
+|   +0x62 completion context   +0x66 format that replaces the line's own
+| cmd_flags bit 14 (LIST) makes the items read the permanent values in
+| NVRAM instead of the current values in RAM.
+eol 186bc bit 13: MONITOR?
+eol 186e6 bit 14: LIST (permanent database)
+eol 186e8 resource conflict
+eol 18716 server status items
+eol 1871c bit 5: STATUS
+eol 18726 server characteristics items
+eol 1872c bit 2: SUMMARY
+eol 18736 server summary items
+eol 18756 type 1: server display
+func 187bc server_header_args
+note 187bc
+| Item routine (and helper of disp_counters_start): fills msg_args for the
+| server header line "DECserver 200 V3.3A <name>  LAT Vv.e  ROM <version>
+| Uptime: d hh:mm:ss" (format 0x207be): the counted string at 0x1606,
+| lat_start_params, lat_start_params+1, the ROM version string in the
+| parameter block (+0xea), and days, hours, minutes and seconds from
+| uptime_seconds.  Saves registers and calls server_header_args_1.
+func 187c8 server_header_args_1
+eol 1880a 0xa8c0 = 43200 s, half a day
+eol 18818 days
+eol 18828 0xe10 = 3600 s: hours
+eol 18832 minutes, remainder seconds
+func 18842 srv_item_address_name
+note 18842
+| Server item: the Ethernet address (six bytes from RAM 0x800), the
+| server name (0x812, or NVRAM +0xc when listing) and the server number
+| (0x80e, or NVRAM +4/+6).
+func 18896 srv_item_ident
+note 18896
+| Server item: the identification string (RAM 0x823 or NVRAM +0x2e).
+func 188b2 srv_item_circuit_timer
+note 188b2
+| Server item: the circuit timer (RAM 0x80c or NVRAM +0).
+func 188cc srv_item_password_limit
+note 188cc
+| Server item: the password limit (RAM 0x869 or NVRAM +0xba); 0xff
+| selects the format "Password Limit: None".
+func 188f6 srv_item_console_port
+note 188f6
+| Server item: the console port (RAM 0x864 or NVRAM +0xb0).
+func 18910 srv_item_prompt
+note 18910
+| Server item: the server prompt (RAM 0x89a or NVRAM +0x11c), padded to
+| 16 characters by counted_pad16.
+func 18934 srv_item_inactivity
+note 18934
+| Server item: the inactivity timer (RAM 0x868 or NVRAM +0xb8).
+func 1894e srv_item_queue_limit
+note 1894e
+| Server item: the queue limit (RAM 0x867 or NVRAM +0xb6).
+func 18968 srv_item_keepalive
+note 18968
+| Server item: the keepalive timer (RAM 0x80d or NVRAM +2).
+func 18982 srv_item_retransmit
+note 18982
+| Server item: the retransmit limit (RAM 0x86a or NVRAM +0xbc).
+func 1899c srv_item_multicast_timer
+note 1899c
+| Server item: the multicast timer (RAM 0x86b or NVRAM +0xbe).
+func 189b6 srv_item_session_limit
+note 189b6
+| Server item: the session limit (RAM 0x88e or NVRAM +0x104).
+func 189d0 srv_item_node_limit
+note 189d0
+| Server item: the node limit (RAM word 0x898, or NVRAM +0x118/+0x11a);
+| 0 selects the format "Node Limit: None".
+func 18a1a srv_item_software
+note 18a1a
+| Server item: the software (load image) name (RAM 0x85a or NVRAM
+| +0x9c), padded to 16 characters by counted_pad16.
+func 18a3e nv_counted_to_buf
+note 18a3e
+| Copies a counted string from NVRAM (a6, one byte per odd address) to
+| the buffer a1 and stores the buffer address in the argument slot
+| (a2)+.
+func 18a4e counted_to_buf
+note 18a4e
+| Copies the counted string a6 (in RAM) to the buffer a1 and stores the
+| buffer address in the argument slot (a2)+.
+func 18a5c put_six_bytes
+note 18a5c
+| Stores the six bytes at a6 as six long arguments at (a2)+ (an
+| Ethernet address for %2H-%2H-...).
+func 18a6c srv_item_none
+note 18a6c
+| Server item with no arguments (the "Cur High Max" heading).
+func 18a6e srv_item_active_ports
+note 18a6e
+| Server status item: active ports (current 0xb18, high 0xb19, maximum
+| 8) and the minutes to shutdown (0xb32; 0 selects the "N/A" format).
+func 18aa4 srv_item_active_users
+note 18aa4
+| Server status item: active users (0xb1a, 0xb1b, maximum 8) and the
+| discarded nodes count (0xb34).
+func 18ac8 srv_item_queue_entries
+note 18ac8
+| Server status item: queue entries (0xb1c, 0xb1d, maximum the queue
+| limit 0x867) and the resource errors count (0xb38).
+func 18aee srv_item_avail_services
+note 18aee
+| Server status item: available services (words 0xb1e, 0xb20, maximum
+| "N/A") and the port framing errors count (0xb3c).
+func 18b10 srv_item_local_services
+note 18b10
+| Server status item: local services (0xb22, 0xb23, maximum 10) and the
+| port parity errors count (0xb40).
+func 18b34 srv_item_reachable_nodes
+note 18b34
+| Server status item: reachable nodes (words 0xb24, 0xb26, maximum the
+| node limit 0x898, "None" when 0) and the port overrun errors count
+| (0xb44).
+func 18b68 srv_item_active_circuits
+note 18b68
+| Server status item: active circuits (0xb28, 0xb29, maximum 16) and the
+| primary host name (parameter block +0xf6, or "None").
+func 18bae srv_item_connected_nodes
+note 18bae
+| Server status item: connected nodes (0xb2a, 0xb2b, maximum 16) and the
+| load host address (parameter block +0x68).
+func 18bda srv_item_connected_sessions
+note 18bda
+| Server status item: connected sessions (0xb2c, 0xb2d, maximum the
+| session limit 0x88e, "None" when 0xff).
+func 18c0a srv_item_dump_address
+note 18c0a
+| Server status item: the dump host address (parameter block +0x6e)
+| when +0x48 bits 0 and 6 are set, otherwise "Dump Address: None
+| Available".
+func 18c3a srv_item_cpu_used
+note 18c3a
+| Server status item: CPU used, percent (0xb2e current, 0xb2f high,
+| maximum 100).
+func 18c5c srv_item_console_user
+note 18c5c
+| Server status item: the MOP console user address (0x8ea) while the
+| remote console is reserved (0x8b1 bit 4), otherwise "None Available".
+func 18c82 srv_item_memory_used
+note 18c82
+| Server status item: memory used, percent (0xb30, 0xb31, maximum 100).
+func 18ca4 srv_item_selftest
+note 18ca4
+| Server status item: the self-test status from the parameter block
+| (+0x4a test flags, +0x4e NVRAM/test status) and the NVRAM error log
+| bytes at NVRAM +0x14a and +0x14c, condensed into a server byte, a
+| service word and eight port nibbles; "Selftest Status: Normal" when
+| there is nothing to report.
+func 18db2 srv_item_sw_status
+note 18db2
+| Server status item: the last bugcheck from the parameter block (+0x58
+| PC, +0x5c SP, +0x60 SR, +0x62 memory, +0x66 code) when +0x48 bit 0 is
+| set, otherwise "Software Status: Normal".
+label 1aa64 server_char_items
+note 1aa64
+| SHOW SERVER CHARACTERISTICS: item routines, one per format of the
+| table at 0x20e00, then the enabled characteristics list
+| server_enabled_items.
+label 1aaa0 server_char_end
+label 1aaa4 server_enabled_items
+note 1aaa4
+| Server enabled characteristics, {item_flag_name, 0, bit, 0}: the bit
+| of server_flags (negative: inverted bit) for Announcements, Broadcast,
+| Dump, Heartbeat, Lock and ODT; item_list_start lists the names of the
+| set ones.
+label 1aae0 server_status_items
+note 1aae0
+| SHOW SERVER STATUS: item routines, one per format of the table at
+| 0x20e58.
+label 1ab2c server_summary_items
+note 1ab2c
+| SHOW SERVER SUMMARY: the header, the address and name line and the
+| identification (formats at 0x20ea0).
+
+# ---- 0x18dec-0x1a7fc: SHOW/LIST/MONITOR PORT and the item display engine
+equ all_ports_iter 118c Per port: iterator of a PORT ALL display
+func 18dec disp_port
+note 18dec
+| SHOW/LIST/MONITOR PORT [n|ALL] [CHARACTERISTICS|STATUS|COUNTERS|
+| SUMMARY]: one of the display routines in the table at 0x16d34.  a5
+| argument list: 4(a5) the port giving the command, 8(a5) the completion
+| context.  Saves registers and calls disp_port_1.
+func 18df8 disp_port_1
+note 18df8
+| Checks the qualifiers: another port than the user's own (cmd_flags bit
+| 11) or MONITOR (bit 13) needs privilege (sub_00f396); LIST (bit 14)
+| fails with message 730 while the NVRAM is busy (0x8b1 bit 0) and with
+| 701 for LIST STATUS / LIST COUNTERS.  For SUMMARY prints the heading
+| "Port  Access  Status  Services Offered".  Then displays all ports
+| (cmd_flags bit 3, disp_all_ports) or one port (disp_one_port_1).
+eol 18e0c bit 13: MONITOR
+eol 18e26 bit 11: a port number was given
+eol 18e4e bit 14: LIST
+eol 18e8c LIST STATUS/COUNTERS are invalid
+eol 18eaa bits 6 and 5: SUMMARY
+eol 18ed0 bit 3: ALL
+label 18ef4 port_display_next
+note 18ef4
+| Continuation of SHOW PORT ALL after one port's display: a5 = the
+| iterator.  Saves registers and calls port_display_next_1.
+func 18f00 port_display_next_1
+note 18f00
+| Restores the command flags saved in the iterator (+0xa cmd_flags, +0xc
+| 0x111a) and displays the next selected port with disp_one_port, or
+| ends the display through sub_0162cc when the output failed.
+func 18f98 disp_one_port
+note 18f98
+| Saves registers and calls disp_one_port_1.
+func 18fa4 disp_one_port_1
+note 18fa4
+| Displays one port.  sub_00eb86 finds the port to show (d0 = 0xf7: no
+| such port); its permanent block is NVRAM + 0x15c + 0x118 * (port-1).
+| With cmd_flags bit 4 only ports of the access type d1 bits 0-1 are
+| shown.  Allocates a display context (see disp_server_1) of type 0 and
+| selects the item list: port_counter_items (bit 6), port_summary_items
+| (bits 6 and 5), port_status_items (bit 5) or port_char_items.  The
+| summary prints one line per port; the others start with the heading
+| "Port n: username  Server: name" (format 0x1f902).
+eol 18fd0 0x118: one port block of NVRAM
+eol 18fda NVRAM port blocks (address offset)
+eol 19002 access type (local, remote, dynamic)
+eol 19116 server name in RAM
+func 1917a item_display_next
+note 1917a
+| The item display engine: the continuation, called by the formatter
+| when a line has been sent, of the server and port displays.  a5 = the
+| display context.  Saves registers and calls item_display_next_1.
+func 19186 item_display_next_1
+note 19186
+| Formats the next line of a server or port display.  The item list
+| +0x14 selects the number of items per line (d0+1) and the table of
+| line formats (0x1fd00 port characteristics, 0x1fd80 counters, 0x1fd98
+| status, 0x1fe88 summary; 0x20e00, 0x20e58, 0x20ea0 for the server).
+| For port lists each item is {routine, word field offset, byte bit
+| number, byte}; the routine is called with d4 = the offset, d5 = the
+| bit, d6 = the port byte at the offset, a0 = the port, a4 = its NVRAM
+| block, d1 = the flags, and it stores its arguments at (a2)+.  Server
+| lists hold only routine pointers.  An item may set +0x66 to a format
+| that replaces the line's own.  At the end of a list the engine goes on
+| with the enabled characteristics (port_enabled_items or
+| server_enabled_items, names joined by commas and wrapped at column
+| 75), the status sub-lists (port_status_in, port_status_out), the
+| group code lists (group_list_next, contexts of 0x22 bytes in
+| cmd_dest_name) and the authorized services; when the whole display
+| is done it frees the context, steps a PORT ALL iterator
+| (next_selected_port, port_display_next) or completes the command with
+| sub_0162cc.
+eol 192a6 the port byte at the field offset
+eol 192c8 server line formats
+eol 192f0 port line formats
+eol 19334 the item chose another format
+eol 193b6 next: authorized groups
+eol 193f2 0x6e: groups at port +0x6e
+eol 19426 "Authorized Groups:"
+eol 19488 0x9a: groups at port +0x9a
+eol 194bc "(Current) Groups:"
+eol 1951e list from NVRAM
+eol 19584 "Service Groups:"
+eol 195c4 "Groups:"
+eol 19686 room for ", " and the name?
+eol 19802 NVRAM service blocks
+eol 19812 local service list
+eol 19950 bit 9: PORT ALL iteration
+func 19ace port_all_free
+note 19ace
+| Saves d7 and a3 and calls port_all_free_1.
+func 19ada port_all_free_1
+note 19ada
+| Frees the PORT ALL iterator of the port of the display context a0
+| (all_ports_iter + 4 * (port-1)) and clears its pointer.
+func 19b00 groups_union_nvram
+note 19b00
+| Saves registers and calls groups_union_nvram_1.
+func 19b0c groups_union_nvram_1
+note 19b0c
+| Allocates 0x20 bytes and ORs into them the authorized group bitmaps
+| of the eight ports' permanent NVRAM blocks (+0xc0 count, +0xc2 bits),
+| for LIST SERVER's service groups; stores the buffer in the sub-list
+| context (+0x12) and the number of bytes in use in +0x22.
+func 19b86 group_list_next
+note 19b86
+| Continuation of a group code list display: saves registers and calls
+| group_list_next_1.
+func 19b92 group_list_next_1
+note 19b92
+| Prints the next line of a group code list.  The sub-list context
+| (cmd_dest_name, 0x22 bytes): +0 from NVRAM, +1 kind (0 port groups
+| at port +0x6e/+0x9a or NVRAM +0x6e, 1 server groups 0x86c/0x86d, 2
+| node groups +0x1b/+0x1c, 3 service groups 0x8b2/0x8b3 or the union
+| from groups_union_nvram), +2 started, +4 port, +0xa parent display,
+| +0xe port offset, +0x10 byte index, +0x11 bit index, +0x12 data,
+| +0x16 port block, +0x1a numbers on the line, +0x1b run length, +0x1c
+| completion routine, +0x20 cmd_flags, +0x22 byte count.  Runs of
+| consecutive group numbers are shown as "n-m", others as ", n", at most
+| 13 per line.
+eol 19cc8 13 numbers per line
+eol 19d08 "-%3D": end of a run
+eol 19d22 " %3D": first number
+eol 19d2e ",%3D"
+func 19ea6 item_access_left
+note 19ea6
+| Port item: the access type, bits 0-1 of the field ("Local", "Remote",
+| "None", "Dynamic", left aligned).
+func 19eae item_access
+note 19eae
+| Port item: the access type, bits 0-1 of the field, right aligned.
+func 19ece item_break
+note 19ece
+| Port item: break handling, bits 2-3 of the field ("Local", "Remote",
+| "Disabled").
+func 19eec item_switch_char
+note 19eec
+| Port item: a switch character (local, forwards or backwards switch)
+| shown as "^X" for a control character or "None" when 0.  Saves a0 and
+| calls item_switch_char_1.
+func 19ef8 item_switch_char_1
+func 19f7a item_flag_name
+note 19f7a
+| Enabled characteristics item: when bit d5 of the field (negative d5:
+| the inverted bit) is set, stores the name number d3 from the names
+| table (0x1fd20 port, 0x20e3c server) and returns d4 = 1; otherwise d4
+| = 0.  Input and output flow control are listed only when the flow
+| control type (port +0x10) is not 0.
+func 19ff8 item_heading
+note 19ff8
+| Item that stores entry 0 of a names table (d4: 0 port enabled
+| characteristics, 1 server, 2 input status, 3 output status): the
+| heading of a list.
+func 1a026 item_status_heading
+note 1a026
+| Port status item: starts the modem signal part of a status sub-list
+| (d4 = 1 output signals, 2 input signals); without modem control
+| hardware (0xc84 bit 3) nothing is shown.
+func 1a060 item_nop
+note 1a060
+| Item without arguments.
+func 1a062 item_flow_control
+note 1a062
+| Port item: the flow control type (1 XON, 2 ENQ, 3 ETX, 6 CTS, 7 DSR,
+| otherwise None).
+func 1a0bc put_service_name
+note 1a0bc
+| Stores at (a2)+ the buffer a1 holding a copy of the counted string in
+| the field d4 of the port (or of the NVRAM block for LIST) whose length
+| is the high nibble of the first byte (0 means 16 unless d5 bit 0).
+func 1a110 put_counted_field
+note 1a110
+| Stores at (a2)+ the buffer a1 holding a copy of the counted string in
+| the field d4 of the port a0 (or of the NVRAM block a4 for LIST).
+func 1a14a item_port_name
+note 1a14a
+| Port item: the port name (port +0x12 bit 3 clear: a default name).
+func 1a17e put_nv_counted_name
+note 1a17e
+| Copies the counted string of NVRAM bytes at a1 into the context buffer
+| +0x1a and stores the buffer address at (a2).
+func 1a19c counted_pad16
+note 1a19c
+| Right-aligns the counted string addressed by the last argument slot
+| (a2)-4 in a field of 16 characters, padding with spaces, and sets its
+| length to 16.
+func 1a1dc item_modem_control
+note 1a1dc
+| Port item: modem control, "Enabled", "DTE", "DCE" (bits 0, 1, 2) or
+| "Disabled".
+func 1a218 item_service_pref
+note 1a218
+| Port item: the preferred or dedicated service (field bit 0 set: one is
+| defined; bit 1: dedicated), with its node ("Node:") and destination
+| port ("Destination:", on the next line when the line would be longer
+| than 75 columns), or "Preferred None".
+func 1a2fc item_char_size
+note 1a2fc
+| Port item: the character size, 7 or 8 (bit d5 of the field adds 1 to
+| 7).
+func 1a320 item_parity
+note 1a320
+| Port item: parity from bits 2-3 of the field (None, Mark, Odd, Even).
+func 1a340 item_session_limit
+note 1a340
+| Port item: the session limit, the low nibble of port +0x4c (NVRAM
+| +0x98).
+func 1a356 item_value_d6
+note 1a356
+| Port item: the field byte d6 itself.
+func 1a35a item_current_session_field
+note 1a35a
+| Port status item: a counted string at offset d4 of the current
+| session (port +0xbc), padded to 16; "" when there is no session.
+func 1a38a item_current_session_name
+note 1a38a
+| Port status item: the counted name at offset d4 of the current session
+| (port +0xbc), padded to 16; "" when there is no session.
+func 1a3ae item_xoff_state
+note 1a3ae
+| Port status item: "No" or "Yes" for the input or output XOFF state
+| (bit d5 of the field; for the flow control types 6 and 7 the bits of
+| port +0x155).
+func 1a40a item_value_d6_b
+note 1a40a
+| Port summary item: the field byte d6 (the port number).
+func 1a40e item_port_status
+note 1a40e
+| Port summary item: the port's status text from port_session_state.
+| Saves registers and calls item_port_status_1.
+func 1a41a item_port_status_1
+func 1a424 item_port_status_list
+note 1a424
+| Port summary item: "Permanent" for LIST, otherwise the status text
+| from port_session_state.  Saves registers and calls
+| item_port_status_list_1.
+func 1a430 item_port_status_list_1
+func 1a448 svc_offered_on_port
+note 1a448
+| Saves d5 and calls svc_offered_on_port_1.
+func 1a454 svc_offered_on_port_1
+note 1a454
+| Tests whether the service a1 (an NVRAM service block for LIST, else a
+| local service entry) is offered on port d4 (bit d4-1 of NVRAM +0x76 or
+| of entry +0x2c, entry +0x2b bit 0 enabled); if so stores its name at
+| (a2) and returns d4 = 1, otherwise d4 = 0.
+func 1a494 item_input_speed
+note 1a494
+| Port item: the input speed.  Saves d2 and d3 and calls
+| item_input_speed_1.
+func 1a4a0 item_input_speed_1
+note 1a4a0
+| Stores the speed text ("   75" ... "19200", six bytes each at
+| 0x200ad) of the speed code in a nibble of the field; with port +0x14
+| bit 0 (split speeds off?) the line becomes "Primary Speed".
+func 1a4ce item_output_speed
+note 1a4ce
+| Port item: the output speed.  Saves d2 and d3 and calls
+| item_output_speed_1.
+func 1a4da item_output_speed_1
+func 1a536 item_long_unused
+note 1a536
+| Stores the long at offset d4 of the port; no reference was found.
+func 1a53c item_port_counter
+note 1a53c
+| Port counters item: the long at offset d4 of the port block.
+func 1a542 item_terminal_type
+note 1a542
+| Port item: the terminal type, "Hard", "Soft" or "Ansi" (bit d5 and
+| bit 2 of the field).
+label 1a570 disp_all_ports
+note 1a570
+| SHOW PORT ALL: allocates an iterator of 0x16 bytes (+0 last port, +4
+| the user's port, +8 LIST flag, +9 access filter or 0xff, +0xa
+| cmd_flags with bit 9, +0xc 0x111a, +0x14 port mask), stores it in
+| all_ports_iter for the user's port and displays the first selected
+| port.
+func 1a618 next_selected_port
+note 1a618
+| Saves registers and calls next_selected_port_1.
+func 1a624 next_selected_port_1
+note 1a624
+| Advances the PORT ALL iterator a0 to the next port in its mask (and of
+| its access type, if one was given) and stores it in cmd_port
+| and +0; past port 8 sets cmd_port to 9 and frees the iterator.
+func 1a6ba port_session_state
+note 1a6ba
+| Classifies the port a0 for the summary and status displays: d0 = 0
+| connected, 1 connecting, 2 disconnecting, 3 locked, 4 local mode, 5
+| idle (?), from the current session (+0xbc) and the port state bits
+| (+0xc4 -> +0x128, +0x12d, +0xce, +0x156).  Stores the texts (14 bytes
+| apart at 0x206c5 and 0x1ff9d) at 8(a2) and 0xc(a2).
+func 1a6e0 session_state_text
+note 1a6e0
+| Entry used by 0x169cc with the session a6 already known: as
+| port_session_state from the session's flags (+0x4a, +0x1c).
+func 1a79a item_out_signal
+note 1a79a
+| Port status item: an output modem signal (DSRS, DTR, RTS), shown when
+| the port's bit is set in the signal byte at the RAM address d4
+| (0xc9f-0xca1).
+func 1a7a2 item_in_signal
+note 1a7a2
+| Port status item: an input modem signal (CD, CTS, DSR, RI, SMI) from
+| the signal bytes 0xc9a-0xc9e.
+func 1a7e8 put_table_string
+note 1a7e8
+| Stores entry d3 of the string pointer table a1 at (a2) and returns d4
+| = 1.
+label 1a7fc port_char_items
+note 1a7fc
+| SHOW PORT CHARACTERISTICS: two items per line for the formats at
+| 0x1fd00 (character size, input speed; flow control, output speed;
+| parity, modem control; access, local switch; backwards switch, name;
+| break, session limit; forwards switch, type; preferred service).
+label 1a87c port_char_end
+label 1a880 port_enabled_items
+note 1a880
+| Port enabled characteristics {item_flag_name, field, bit, 0}, in the
+| order of the names at 0x1fd24: Autobaud 0x15/3, Autoconnect 0x15/2,
+| Autoprompt 0x48/not 4, Broadcast 0x14/4, Dialup 0x12/6, DSRlogout
+| 0x11/4, DTRwait 0x11/3, Inactivity Logout 0x48/7, Input Flow Control
+| 0xf/6, Interrupts 0x48/5, Limited View 0x12/7, Loss Notification
+| 0xf/1, Message Codes 0x14/6, Multisessions 0x12/4, Output Flow
+| Control 0xf/7, Password 0x14/3, On-Demand Loading 0x13/0, Queuing
+| 0x12/5, Remote Modification 0x13/1, Ring 0x11/5, Security 0x12/2,
+| Signal Check 0x11/6, Verification 0x14/5.
+label 1a944 port_counter_items
+note 1a944
+| SHOW PORT COUNTERS: the longs at port +0x13c (seconds since zeroed),
+| +0x14c (local accesses), +0x148 (framing errors), +0x150 (remote
+| accesses), +0x144 (parity errors), +0x140 (overrun errors).
+label 1a978 port_status_items
+note 1a978
+| SHOW PORT STATUS: access, current service; status, current node;
+| sessions, current port (formats at 0x1fd98).
+label 1a9ac port_status_out
+note 1a9ac
+| Status sub-list: input XOFFed and the output signals DSRS, DTR, RTS.
+label 1a9f0 port_status_in
+note 1a9f0
+| Status sub-list: output XOFFed and the input signals CD, CTS, DSR, RI,
+| SMI.
+label 1aa3c port_summary_items
+note 1aa3c
+| SHOW PORT SUMMARY: the port number, access, status (one line per
+| port, format 0x1fb9a), then the services offered.
+label 1aa58 port_svc_list_state
+label 1aa5c port_groups_state
+label 1aa60 port_cur_groups_state
+
+# ---- 0x1ac8a-0x1b43e: action routines of TEST, INITIALIZE, CRASH, ODT
+# These are called from the command grammar (parse nodes with an action
+# routine, see parse_run_1) when a keyword or value has been recognized.
+equ cmd_number_lo 1010 Low word of cmd_number
+equ init_delay 11c2 INITIALIZE delay, minutes?
+equ init_param_a 11c4 INITIALIZE parameter (0-255)?
+equ init_param_b 11c6 INITIALIZE parameter?
+equ test_svc_type 11c9 TEST SERVICE type bits?
+equ test_svc_width 11ca TEST SERVICE width?
+equ test_svc_count 11cc TEST SERVICE count?
+equ test_count 11b0 TEST PORT line count (-1: forever)
+equ test_width 11b4 TEST PORT 0x85 minus the line width
+equ test_loop_dest 11b6 TEST LOOP destination address (6 bytes)
+equ test_loop_assist 11bc TEST LOOP assistant address (6 bytes)
+equ test_addr_index 11c8 Byte index while parsing an address
+equ test_pattern b7a TEST PORT/LOOP data pattern (0x84 bytes)
+equ mop_console_user 8ea MOP remote console user address (6 bytes)
+equ system_flags 8b1 system flags: bit 0 NVRAM write pending, 1 shutdown pending, 6 checksum taken, 7 deferred work
+func 1ac8a test_svc_defaults
+note 1ac8a
+| Grammar action: sets the defaults of a TEST SERVICE command (probably):
+| test_svc_count 1, test_svc_width 72, test_svc_type 8.
+func 1aca4 test_svc_set_type
+note 1aca4
+| Grammar action: stores the type bits (cmd_flags bits 3-5) into
+| test_svc_type; a second type gives the syntax error 701.  Saves d1
+| and a1.
+func 1acb0 test_svc_set_type_1
+func 1acd0 test_svc_set_width
+note 1acd0
+| Grammar action: stores cmd_number (1-180) into test_svc_width, else
+| reports a value out of range.  Saves d1 and a1.
+func 1acdc test_svc_set_width_1
+func 1acf6 test_svc_set_count
+note 1acf6
+| Grammar action: stores cmd_number (nonzero, 16 bits) into
+| test_svc_count, or 0 (forever?) when cmd_flags bit 6 is set.  Saves
+| d1, d2 and a1.
+func 1ad02 test_svc_set_count_1
+func 1ad2e cmd_crash
+note 1ad2e
+| CRASH: with privilege (sub_00f724), forces a bugcheck with code 0x300
+| (pushes the PC, SR, the code and 0 and jumps to the bugcheck handler
+| at 0x540c).
+eol 1ad44 bugcheck code 0x300
+func 1ad52 cmd_initialize
+note 1ad52
+| INITIALIZE (needs privilege): with cmd_flags bit 1 (CANCEL) clears a
+| pending initialization (0x8b1 bit 1, minutes to shutdown 0xb32);
+| otherwise records in the parameter block for the next boot +0x48 bit
+| 3 (DUMP, cmd_flags bit 14), +0x3e (init_param_a low byte, bit 0 set
+| unless init_param_b is 1 or bit 0 of the flags), +0x3c init_param_b,
+| clears +0xfa, and calls sub_004abc(init_delay) to schedule the
+| restart.  Saves d1 and d2.
+func 1ad5e cmd_initialize_1
+eol 1ada4 parameter block +0x48 bit 3: dump
+func 1ae06 init_set_param_b
+note 1ae06
+| Grammar action: init_param_b = cmd_number (1-32767), else out of
+| range.
+func 1ae28 init_set_delay
+note 1ae28
+| Grammar action: init_delay = cmd_number (at most 1440 minutes),
+| else out of range.
+func 1ae44 init_set_param_a
+note 1ae44
+| Grammar action: init_param_a = cmd_number (at most 255), else out of
+| range.
+func 1ae60 init_defaults
+note 1ae60
+| Grammar action: the INITIALIZE defaults: init_delay 1, init_param_b
+| 1, init_param_a 0.
+func 1ae78 cmd_test_loop
+note 1ae78
+| TEST LOOP: needs privilege; fails with message 730 while another loop
+| test is running (0x8de).  Refuses (message 0x1efbd) a destination or
+| assistant equal to our own address.  Records the port in 0x8de and its
+| line block in 0x11da and sends the first loopback message with
+| loop_send(flags, test_loop_dest, test_loop_assist); the flags are
+| cmd_flags bits 14-15 (assistant given, ...).  Saves registers.
+func 1ae84 cmd_test_loop_1
+eol 1aeb8 destination
+eol 1aebe assistant
+func 1af3c test_loop_addr_byte
+note 1af3c
+| Grammar action: stores the low byte of cmd_number as the next byte
+| (test_addr_index, 0-5) of the destination, or of the assistant when
+| cmd_flags bit 13 is set.  Saves d1, d2 and a1.
+func 1af48 test_loop_addr_byte_1
+func 1af84 cmd_odt
+note 1af84
+| Enters the boot ROM debugger (ODT): with privilege, only when ODT is
+| enabled (server_flags bit 1) and the command comes from the console
+| port (0x864).  Calls the ROM at 0x180000 plus the offset in the
+| parameter block +0x80, with the port number minus 1 on the stack.
+| Saves d1, d2 and a1.
+func 1af90 cmd_odt_1
+eol 1afc6 ROM entry offset in parameter block +0x80
+func 1afd4 test_port_abort
+note 1afd4
+| Stops a TEST PORT running on behalf of the line a3 (+0x12a the port
+| under test): clears the test state bits, prints the error summary
+| (test_port_report) when the test was an internal loopback, and resumes
+| the user's line with sub_01270c.  Saves registers.
+func 1afe0 test_port_abort_1
+func 1b040 cmd_test_port
+note 1b040
+| TEST PORT [n] [COUNT c] [WIDTH w] [LOOPBACK INTERNAL|EXTERNAL]: finds
+| the port (sub_00eb86), refuses one already under test (message 733),
+| and for a loopback test (cmd_flags bits 0-1) one with sessions (731);
+| testing another port needs privilege.  Allocates a test context of
+| 0x12 bytes (+0 the port, +4 the next pattern position in test_pattern,
+| +8 lines left, test_count, +0xc test_width, +0xe the user's line
+| block) and sends the first line (test_port_line) with the formatter;
+| test_port_next continues.  Saves registers.
+func 1b04c cmd_test_port_1
+eol 1b0c0 0x80: loopback on (sub_013670)
+func 1b196 test_port_next
+note 1b196
+| Continuation of TEST PORT after each line: frees the output, advances
+| the pattern position (wrapping from 0xbfd to 0xb7a), counts down the
+| lines and sends the next line, or ends the test (restoring the
+| loopback mode, printing the report and resuming the user's line).
+| Saves registers.
+func 1b1a2 test_port_next_1
+eol 1b1c4 end of the pattern: wrap around
+func 1b2a6 test_port_crlf
+note 1b2a6
+| Prints a CR LF on the port under test (sub_00f7da).  Saves d1, a1
+| and a5.
+func 1b2b2 test_port_crlf_1
+func 1b2dc test_port_line
+note 1b2dc
+| Sends one line of the test pattern: sub_01be0e(port a0, pattern a1,
+| msg_args, test_port_next, context a4).
+func 1b31a test_port_report
+note 1b31a
+| Prints the loopback test result (format 0x1ef68) with the counts at
+| port +0x134 and +0x138 on the user's port.
+func 1b372 test_port_defaults
+note 1b372
+| Grammar action: the TEST PORT defaults, width 80 (test_width 0x35)
+| and count 23.
+func 1b386 test_port_set_count
+note 1b386
+| Grammar action: test_count = cmd_number (1-65535), else out of
+| range.  Saves registers.
+func 1b392 test_port_set_count_1
+func 1b3b2 test_port_forever
+note 1b3b2
+| Grammar action: test_count = -1, the test runs until stopped.
+func 1b3be test_port_set_width
+note 1b3be
+| Grammar action: the width cmd_number (1-132), stored as 0x85 minus the
+| width in test_width.  Saves registers.
+func 1b3ca test_port_set_width_1
+func 1b3f8 report_out_of_range
+note 1b3f8
+| Reports a value out of range (sub_00f702).
+label 1b400 report_not_configured
+label 1b408 report_syntax_error
+label 1b410 report_resource_conflict
+note 1b400
+| Error exits: message 731 (not configured), 701 (syntax error) or 730
+| (resource conflict), printed by sub_00f5e4.
+func 1b41e port_set_loopback
+note 1b41e
+| Calls sub_013670(port a0, d0): d0 0x80 sets the line's loopback mode,
+| 0 restores it.
+
+# ---- 0x1b43e-0x1be0e: the command line interpreter and HELP
+equ fmt_state 1120 Formatter state bits
+equ fmt_done_arg 11ce Completion argument passed with the output
+func 1b43e cmd_execute
+note 1b43e
+| Executes the command line of a port.  a5 argument list: 4(a5) the
+| port.  Saves registers and calls cmd_execute_1.
+func 1b44a cmd_execute_1
+note 1b44a
+| Resets the parser state (cmd_flags, 0xfbe, help_topic, 0x111a,
+| fmt_state, ...), then takes the line in the port's line block (+0xc4:
+| +0x94 length, +0x98 text) and converts lowercase letters to uppercase,
+| except within quotes unless the line block +0x14b is set.  If the line
+| answers a pending prompt (+0x14b, bits 0-5) the handler from
+| cmd_prompt_handlers is called; in HELP mode (+0x14c) help_run
+| interprets the line; otherwise parse_run interprets it with the
+| command grammar at 0x3756.  An unparsed line gives message 701.  When
+| the command did not keep the port busy (cmd_flags bit 12) the prompt
+| is issued again (sub_00f5f4).
+eol 1b4ca count the quotes
+eol 1b4f6 to uppercase
+eol 1b516 prompt continuation handlers
+eol 1b554 701 command syntax error
+label 1b59e cmd_prompt_handlers
+note 1b59e
+| Handlers of the answers to prompts, indexed by line block +0x14b (bits
+| 0-5) minus 1 (password, username, ... in other regions).
+func 1b5c2 parse_run
+note 1b5c2
+| The grammar interpreter.  Runs the parse nodes from a4 against the
+| text a6 (d4 its length, d6 the position; a1 collects the current token
+| in cmd_word).  A node is an opcode byte and a flags byte, then
+| optional operands:
+|   opcode < 0x80: a literal character (0x0d: the end of the command)
+|   0x80 always matches       0x84 keyword (word: address of its text,
+|   0x88 name token                first byte the minimum abbreviation)
+|   0x8c one or more spaces   0x90 end of the text
+|   0x94 decimal number       0x98 hexadecimal number
+|   0x9c sub-grammar (word: its address)
+| flags: bit 4 a word operand follows, bit 0 an action routine (long)
+| follows and is called, bit 1 {mask, address}: OR the mask into the
+| word at the address (cmd_flags), bit 2 {address}: store cmd_number
+| there, bit 3 {next node} (0: the command is complete), bit 5: the last
+| alternative.  A node that does not match is skipped and the next
+| alternative tried.  Returns d0 = 1 when the command is complete, 0xf8
+| at the end of the line.
+eol 1b5ce 0x0d: end of command
+eol 1b5e0 opcode routines
+eol 1b5fe the optional trailing part?
+label 1b61a parse_opcodes
+func 1b63a parse_node_action
+note 1b63a
+| After a match: interprets the flags byte at a4 (see parse_run): calls
+| the action routine, sets flag bits or stores cmd_number, and goes to
+| the next node.  Returns d0 = 0x10 when the grammar is complete, else
+| 0.
+eol 1b64c the node's action routine
+eol 1b65c set flag bits (usually cmd_flags)
+eol 1b66c store the parsed value
+func 1b68a parse_node_skip
+note 1b68a
+| After a failed match: skips the operands of the node (by its flags
+| byte) to the next alternative.  Returns d0 = 1 when the node was the
+| last alternative (flags bit 5).
+func 1b6b4 parse_op_char
+note 1b6b4
+| Matches a literal character d0 at a6.  ',', '"' and '-' start a new
+| token.
+func 1b6f6 parse_op_keyword
+note 1b6f6
+| Opcode 0x84: matches a keyword, case insensitively, at least its
+| minimum length (the first byte of the keyword text when below 0x20,
+| else 1 character).
+func 1b75e parse_op_decimal
+note 1b75e
+| Opcode 0x94: a decimal number (digits), converted by
+| parse_decimal_arg into cmd_number.
+func 1b768 parse_op_hex
+note 1b768
+| Opcode 0x98: a hexadecimal number (0-9, A-F), converted by hex_to_value
+| into cmd_number.
+func 1b772 parse_number
+note 1b772
+| Collects the digits (up to the character d2) with scan_token and
+| converts them with parse_decimal_arg or hex_to_value.
+func 1b7ba parse_op_name
+note 1b7ba
+| Opcode 0x88: a name token: letters, digits, '$', '-', '_', '.' and
+| eight-bit characters.
+func 1b7d8 parse_op_space
+note 1b7d8
+| Opcode 0x8c: one or more spaces; starts a new token.
+func 1b808 parse_op_end
+note 1b808
+| Opcode 0x90: matches at the end of the text.
+func 1b818 parse_op_call
+note 1b818
+| Opcode 0x9c: runs a sub-grammar (word operand) with parse_run on the
+| rest of the text; a failure in it is a syntax error (701).
+func 1b856 scan_token
+note 1b856
+| Copies the characters at a6 that are digits or letters up to d2 (and,
+| for d2 above 'F', also '$', '-', '_', '.' and eight-bit characters) to
+| cmd_string and the token; returns their number in d5 (and in
+| 0x1055).
+func 1b8be help_run
+note 1b8be
+| HELP: interprets a line typed in HELP mode.  Saves registers and calls
+| help_run_1.
+func 1b8ca help_run_1
+note 1b8ca
+| Walks the HELP topic tree with the words of the line: starts a help
+| session (help_begin) at the root 0x3736, matches subtopic names with
+| help_match_topic, keeps the path on the help stack (help_push,
+| help_pop) and prints the topic text with sub_010136; an unknown word
+| prints "Sorry, no documentation for ..." (help_unknown).  The line
+| block +0x14c holds the HELP mode bits and +0x14e the help context.
+func 1b9ec help_match_topic
+note 1b9ec
+| Compares the word at a6 with the name of the topic node a4 (keyword
+| number (1,a4) in the keyword table at 0x380a), case insensitively and
+| at least its minimum length; on a match goes to the topic (help_enter)
+| and returns carry clear, else tries the next sibling.
+func 1ba9a help_next_sibling
+note 1ba9a
+| Advances a4 to the next topic node (6 bytes); carry set when a4 was
+| the last (bit 7 of its first byte).
+func 1bab2 help_enter
+note 1bab2
+| Enters the topic a4: its long +2 is the subtopic list (bit 0: a text
+| topic, bit 31: ...); pushes it on the help stack and sets the topic
+| number.
+func 1bb2e skip_spaces
+note 1bb2e
+| Skips spaces at a6, counting them into d6; carry set when there were
+| none.
+func 1bb50 at_line_end
+note 1bb50
+| Carry clear when the position d6 has reached the length d4.
+func 1bb60 help_pop
+note 1bb60
+| Pops the help stack of the port 4(a5) into a0; carry set when empty.
+func 1bb88 help_push
+note 1bb88
+| Pushes a0 on the help stack (+0x14e context: +0 stack pointer, stack
+| from +0x10 to +0x1c); carry set when full.
+func 1bbb8 help_top
+note 1bbb8
+| Returns in a0 the topic on the top of the help stack and a2 the line
+| block.
+func 1bbca help_back
+note 1bbca
+| Goes back one level of HELP (help_pop) and sets the topic.
+func 1bbde help_subtopics
+note 1bbde
+| Returns in a4 the subtopic list of the current topic; carry set when
+| it has none.
+func 1bc12 help_unknown
+note 1bc12
+| Copies the unknown word (at most 0x33 characters less the length of
+| the topic name) to cmd_word and sets help_topic bit 15 so that
+| "Sorry, no documentation for ..." is printed.
+func 1bc64 help_end
+note 1bc64
+| Leaves HELP mode for the port 4(a5): frees the help context and its
+| text buffer, clears the line block's HELP state and cmd_flags bit 12.
+func 1bcb8 help_begin
+note 1bcb8
+| Saves d7, a1 and a2 and calls help_begin_1.
+func 1bcc4 help_begin_1
+note 1bcc4
+| Allocates the help context (0x20 bytes), records in its +8 the port
+| class bits for topic selection (privileged, ...) and pushes the root
+| topic 0x32ce.
+func 1bd50 help_topic_allowed
+note 1bd50
+| Carry clear when the topic a4 (its number indexes the help texts at
+| 0x212dc) may be shown to this port: the first byte of the text holds
+| the allowed classes (bit 0 for cmd_flags bit 4, else the bit given by
+| cmd_flags bits 0-1).
+func 1bda0 help_set_topic
+note 1bda0
+| Sets help_topic+1 from the topic number of the node a0 (bits 0-6).
+func 1bdb2 help_check_more
+note 1bdb2
+| Carry clear (and the line block +0x14c bits 1-2 set) when the current
+| topic is 0x7d (the end of a list?).
+func 1bdd8 fmt_print_done
+note 1bdd8
+| Prints a formatted message with a completion argument: a5 argument
+| list (port, format, arguments, completion argument); stores the
+| completion argument in fmt_done_arg for the output and calls
+| fmt_print with three arguments.
+func 1be0e fmt_print_raw
+note 1be0e
+| As fmt_print, but sets 0x111a bit 0, which leaves bit 0 of the output
+| buffer's flags (+0x12) set and keeps the column count of the caller
+| (d1); used for the TEST PORT lines, which also set 0x111a bit 7 so
+| that the text is copied without directives.
+
+# ---- 0x1be16-0x1c6d2: the message formatter and console messages
+func 1be16 fmt_print
+note 1be16
+| The message formatter, used for nearly all terminal output.  a5
+| argument list: 4(a5) the port, 8(a5) the format, 0xc(a5) the argument
+| vector (usually msg_args, one long per argument), optional 0x10(a5) a
+| completion routine and 0x14(a5) its argument, called when the text
+| has been sent.  Allocates an output buffer of 0x97 bytes (+8
+| completion routine, +0xc its argument, +0x11 length, +0x12 flags,
+| +0x13 the text, at most 132 characters), formats into it and queues
+| it on the port with sub_012858.  Returns carry set when no buffer
+| was available.  Directives, "%" [count, one or two digits] letter:
+|   A  count strings (ASCIZ)        L  count counted strings
+|   D  decimal, width count         Z  decimal with leading zeros
+|   H  hexadecimal, width count     S  count spaces
+|   T  spaces up to column count    N  count new lines (CR LF, with
+|   R  count plain CR LF                ESC [K first on video ports)
+|   I, K, k, M  the word with the next character's number (0-9, A-Z,
+|      a-z) from the phrase table 0x20ec9 or the keyword tables 0x380a,
+|      0x3a1c, 0x3bf4
+| In HELP texts "\" separates alternatives, and "^" and "@" select parts
+| by the class bits of the help context.  A message whose first
+| argument is the CR LF string 0x1f557 and whose format starts with
+| "%A" (an error message "%A7nn- ...") gets its first word capitalized.
+| Saves registers and calls fmt_print_1.
+func 1be22 fmt_print_1
+eol 1be22 buffer size
+eol 1be50 CR LF first: a numbered message
+eol 1be98 132 characters at most
+eol 1beaa 0x111a bit 7: copy without directives
+eol 1bebe '%'
+eol 1bedc '\'
+eol 1bee2 '^'
+eol 1bef0 '@'
+eol 1bf3c 'A'
+eol 1bf4a 'D'
+eol 1bf5a 'Z'
+eol 1bf6a 'H'
+eol 1bf7a 'L'
+eol 1bf88 'N'
+eol 1bf96 'S'
+eol 1bfa4 'I': phrase table
+eol 1bfb8 'K': keyword table
+eol 1bfce 'k': second keyword table
+eol 1bfe4 'M': third keyword table
+eol 1bffa 'R'
+eol 1c008 'T'
+eol 1c05c queue the buffer for output
+func 1c09a fmt_copy_text
+note 1c09a
+| Saves d4 and a3 and calls fmt_copy_text_1.
+func 1c0a6 fmt_copy_text_1
+note 1c0a6
+| Copies the text a4 (d2+1 characters at most, or to its NUL) into the
+| output at a1, counting the columns in d1 and d5.  Handles the HELP
+| conditionals ("\", "^", "@") and the byte 0x80 (the text ends there
+| and the next directive is skipped unless port +0x14 bit 6), and
+| capitalizes as fmt_state asks: bit 1 the first letter, bits 0 and 2
+| all letters of keywords; bit 6 marks a counted string.
+func 1c178 fmt_dir_a
+note 1c178
+| %A: copies d0 strings whose addresses are the next arguments.
+func 1c18a fmt_dir_l
+note 1c18a
+| %L: copies d0 counted strings whose addresses are the next arguments.
+func 1c1b0 fmt_dir_number
+note 1c1b0
+| %D, %Z and %H: saves d4 and d7 and calls fmt_dir_number_1.
+func 1c1bc fmt_dir_number_1
+note 1c1bc
+| Writes the next argument (a long) in the base d3 (10 or 16) right
+| aligned in a field of d0 columns, filled with spaces (zeros for %Z and
+| for hexadecimal).  The digits are produced from the right by 16-bit
+| divisions of the two halves.
+func 1c246 fmt_dir_n
+note 1c246
+| %N: saves a4 and calls fmt_dir_n_1.
+func 1c252 fmt_dir_n_1
+note 1c252
+| Writes d0 new lines, each CR LF, preceded by ESC [ K (erase to the end
+| of the line) when the port is a video terminal (port +0x14 bit 2) or
+| the help context asks for it.
+func 1c29a fmt_dir_r
+note 1c29a
+| %R: writes d0 plain CR LF pairs.
+func 1c2ba fmt_dir_s
+note 1c2ba
+| %S (and %T): writes d0 spaces.
+func 1c2d0 fmt_dir_word
+note 1c2d0
+| %I, %K, %k, %M: saves d7 and calls fmt_dir_word_1.
+func 1c2dc fmt_dir_word_1
+note 1c2dc
+| Takes the next format character as a word number (0-9, A-Z = 10-35,
+| a-z = 36-61), finds that word in the table a4 (NUL separated; a
+| leading byte below 0x20 is skipped) and copies it with fmt_copy_text;
+| a word that starts a message (after "-") is capitalized.
+func 1c340 node_find_by_name
+note 1c340
+| Saves d1, d2, a1 and a2 and calls node_find_by_name_1.
+func 1c34c node_find_by_name_1
+note 1c34c
+| Looks up the node list (RAM 0x930: a chain of entries, +8 counted
+| name) for the name in the a5 argument list (8(a5) the text, 0xc(a5)
+| its length), case insensitively.  Returns d0 = 1 and a0 = the entry,
+| or d0 = -2 when not found.
+func 1c386 session_message
+note 1c386
+| Prints the message about a session's state change on its port (for
+| example "Local -011- Session n to SERVICE on node NODE established").
+| a5 argument list: 4(a5) the session.  Saves registers and calls
+| session_message_1.
+func 1c392 session_message_1
+note 1c392
+| Builds msg_args (CR LF, the session number +0x1f, the service name
+| +0x51) and selects the message by the session's reason code (+0x48;
+| +0x49 a detail code): codes 1-2 and 6 the connection messages (table
+| 0x1c5fe, with the node name when it differs), others the
+| disconnection messages (0x1c622 with the reason numbers in 0x1c63e;
+| codes 5 and 9 add a second-level reason from the detail).  When the
+| port has "Message Codes" (+0x14 bit 5) the message number is kept,
+| when it has several sessions (+0xca) " session n" is added.  Finally,
+| for a disconnected session of a port in local mode, a new prompt is
+| printed.
+eol 1c3de messages by reason code
+eol 1c446 reason numbers
+eol 1c480 0x1ef4a
+eol 1c48a disconnection texts
+label 1c556 session_message_done
+note 1c556
+| Completion of the prompt printed by session_message_1: saves d0 and a4
+| and calls session_message_done_1.
+func 1c562 session_message_done_1
+note 1c562
+| Frees the output and calls sub_01dd4a(line, +0xe) to resume the line.
+func 1c526 session_msg_line
+note 1c526
+| Prints the message a1 with msg_args on the session's port with the
+| completion argument +0xc of the session (fmt_print_done).
+func 1c552 session_msg_print
+note 1c552
+| Calls session_msg_line.
+func 1c59a session_msg_number
+note 1c59a
+| When the port has more than one session (+0xca), prints " session n"
+| (format 0x1ec49) with n = +0xca minus 1.
+label 1c5b8 port_session_messages
+note 1c5b8
+| Prints the pending messages of all the sessions of a port.  a5
+| argument list: 4(a5) the port.  Saves d0, a0 and a1 and calls
+| port_session_messages_1.
+func 1c5c4 port_session_messages_1
+note 1c5c4
+| Walks the port's sessions (+0x44 the first, +0x41 the count) and
+| calls session_message for each with +0x1c bit 1 set.
+label 1c5fe session_msg_table
+note 1c5fe
+| Session message formats by reason code 1-12 (connection established,
+| ...), then the disconnection texts.
+label 1c63e session_reason_numbers
+note 1c64c
+| Converts a decimal string to a number.  a5 argument list: 4(a5) the
+| text, 8(a5) its length.  Stores the value in cmd_number (-1 when it
+| overflows 16 bits).
+func 1c692 hex_to_value
+note 1c692
+| Converts a hexadecimal string to a number.  a5 argument list: 4(a5)
+| the text, 8(a5) its length.  Saves d1, d2 and a0 and calls
+| hex_to_value_1.
+func 1c69e hex_to_value_1
+note 1c69e
+| Stores the value in cmd_number (-1 when it overflows 32 bits).
+func 1c658 parse_decimal_arg_1
+
+# ---- 0x1c6d2-0x1d240: MOP remote console (0x6002), loopback (0x9000), 802.3
+equ mop_rc_buffer 8f2 Remote console response frame
+equ mop_rc_user_extra 8ee Low word of the console user address
+equ mop_rc_timer 8f0 Reservation timer (seconds?)
+equ mop_rc_last_ack 8f6 Message number of the last console command
+equ mop_rc_flags2 8f8 Bit 1: console release in progress
+equ loop_user_port 8de Port running TEST LOOP
+equ loop_user_line 11da Line block of the TEST LOOP port
+equ loop_timer 90c TEST LOOP timeout
+equ maint_password 88f Maintenance password (verification, 8 bytes)
+func 1c6d2 mop_receive
+note 1c6d2
+| Receives a maintenance frame.  a5 argument list: 4(a5) the frame
+| buffer (destination at +0, source +6, type or length +0xc), 8(a5) its
+| length.  Saves registers and calls mop_receive_1.
+func 1c6de mop_receive_1
+note 1c6de
+| Dispatches the frame: an IEEE 802.3 frame (length field at most 1500)
+| to llc_receive, the loopback protocol 0x9000 to loop_receive, and the
+| MOP remote console protocol 0x6002 by its message code (+0x10, after
+| the little-endian length word) through mop_rc_codes: 5 REQUEST ID, 9
+| REQUEST COUNTERS, 6 BOOT, 0xd RESERVE CONSOLE, 0x11 CONSOLE COMMAND
+| AND POLL, 0xf RELEASE CONSOLE.  A handler returning carry clear has
+| built a reply (a2 the buffer, d1 its length), which mop_send_reply
+| sends.
+eol 1c6ec 1500: an 802.3 length
+eol 1c6f8 loopback protocol
+eol 1c70e MOP message code
+label 1c72a mop_rc_codes
+note 1c72a
+| {code, offset of the handler from mop_rc_codes} for the remote
+| console messages.
+func 1c742 mop_send_reply
+note 1c742
+| If carry is clear, marks the reply buffer a2 (+8 bit 0), stores its
+| length d1 at +0x10 and sends it (mop_send).
+func 1c752 mop_send
+note 1c752
+| Sends the frame buffer a2 (+0x12 the frame).  A frame addressed to
+| this server itself (station_address) is queued on the receive queue at
+| 0xacc instead (sub_005268); others go to the Ethernet driver
+| (sub_00e512).  Saves d0, a0 and a1.
+func 1c7c4 mop_alloc_reply
+note 1c7c4
+| Saves d0 and a1 and calls mop_alloc_reply_1.
+func 1c7d0 mop_alloc_reply_1
+note 1c7d0
+| Allocates a frame buffer for d1 bytes (plus a 0x78 byte header) from
+| the pool at 0x39350, clears the header, and starts an Ethernet frame:
+| the destination is the six bytes at a3 (the source of the received
+| frame, or a multicast address), the source station_address, the type
+| 0x6002.  Returns a2 the buffer, a0 the
+| position after the type and d1 = 14; carry set when there is no
+| memory.
+eol 1c802 +0x12: the frame
+eol 1c81c protocol type: remote console
+func 1c824 loop_receive
+note 1c824
+| Receives a loopback (0x9000) frame.  Saves d0, a0, a1, a3 and a4 and
+| calls loop_receive_1.
+func 1c830 loop_receive_1
+note 1c830
+| The frame data starts with the skip count (little endian) and the
+| functions: FORWARD DATA (2) is answered by forwarding the rest of the
+| frame to the address it gives, with the skip count advanced by 8;
+| REPLY (1) with the receipt number of our TEST LOOP (random_word,
+| while system_flags bit 2 is set) ends the test: the data is compared
+| with the 90 bytes of test_pattern and message 512 (success) or 513
+| (failure) is printed on the TEST LOOP port.  Returns carry clear when
+| a frame is to be sent.
+eol 1c848 function 2: forward data
+eol 1c84e function 1: reply
+eol 1c876 compare 90 bytes of data
+eol 1c8a8 protocol type: loopback
+func 1c8c0 loop_timeout
+note 1c8c0
+| TEST LOOP timeout (called from 0x57e2): if the test is still pending
+| prints message 513 (failure).  Saves a0, a3 and a4.
+func 1c8cc loop_timeout_1
+func 1c8de loop_report
+note 1c8de
+| Prints the message a0 (512 or 513) on the port running TEST LOOP
+| (loop_user_port), clears the test and resumes the port's line with
+| sub_01270c.
+func 1c94e mop_sysid_unsolicited
+note 1c94e
+| Sends an unsolicited SYSTEM ID message (receipt number 0) to the
+| multicast address in the template 0x1d240 (ab-00-00-02-00-00, the
+| remote console multicast).  Called from 0x5570, periodically
+| (probably every ten minutes).  Saves registers.
+func 1c95a mop_sysid_unsolicited_1
+note 1c96a
+| REQUEST ID (code 5): answers with a SYSTEM ID message.  Saves
+| registers and calls mop_sysid_reply.
+func 1c976 mop_sysid_reply
+note 1c976
+| Takes the receipt number from the REQUEST ID (+0x12) and builds the
+| reply with mop_sysid_build.
+func 1c97c mop_sysid_build
+note 1c97c
+| Builds a SYSTEM ID message (code 7, reserved byte, receipt number d0)
+| from the parameter list mop_sysid_params, and sets the length field.
+| With the console reserved (system_flags bit 4) the functions field
+| gets bit 7, console carrier reserved.
+eol 1c98e code 7: SYSTEM ID
+eol 1c998 server number, little endian
+label 1cac4 mop_sysid_params
+note 1cac4
+| The SYSTEM ID parameters: {type (little endian), length, value}; a
+| length 0xfa..0xff (negative) takes minus that many bytes from the
+| address in the next long, a length 0 a counted string (at most 17
+| bytes) from that address.  Types: 1 maintenance version 3.0.0, 2
+| functions 0x0061 (loop, console carrier, datalink counters), 3
+| console user
+| (mop_console_user), 4 reservation timer 10, 5 console command size
+| 0x84, 6 console response size 0xff, 7 hardware address (0x800), 0x64
+| communication device 0x21, 0x65 (8 bytes from 0x8d6), 0x66 (counted
+| string at 0x5ffea), 0x67 (counted at 0x1606, the image name), 0x68 (2
+| bytes 0x11d2, the server number), 0x69 (counted at 0x812, the
+| server name), 0x6a (counted at 0x823, the identification), 0x190
+| datalink 1 (Ethernet), 0x191 datalink buffer size 1518.  Meanings of
+| the types 0x64-0x6a (100-106) are, per the POSEIDON specification,
+| communication device, diagnostic status, ROM version, software
+| version, server number, server name and location.
+func 1ca22 llc_receive
+note 1ca22
+| An 802.3 frame to the null SAP (DSAP 0): a TEST command (control 0xf3
+| or 0xe3) is answered with a TEST response carrying the same data (or
+| none when there is no memory for it); an XID command (0xbf or 0xaf)
+| with an XID response 81 80 00.  Carry clear when a reply was built.
+eol 1ca30 TEST?
+eol 1ca3e XID?
+eol 1ca5a XID: format 0x81, class 1, window 0
+func 1cab0 llc_reply_header
+note 1cab0
+| Stores the 802.3 length d0, then DSAP = the SSAP of the frame a1,
+| SSAP 0 and the control byte of the frame.
+note 1cb32
+| REQUEST COUNTERS (code 9): answers with a COUNTERS message (code 0xb,
+| the receipt number) holding the Ethernet counters (enet_counter_words) in
+| the order of mop_counter_layout.  Saves registers.
+func 1cb3e mop_counters_1
+eol 1cb54 code 0xb: COUNTERS
+eol 1cb92 send failures total
+eol 1cbae receive failures total
+label 1cc22 mop_counter_layout
+note 1cc22
+| One byte per counter of the COUNTERS message: bit 0 set: a bitmap (bit
+| 7 selects the receive failure bitmap, else the send failure bitmap);
+| otherwise the offset in enet_counter_words, bit 7 set for a 16-bit counter
+| (latched at 0xffff), else 32 bits.  The order is that of the DECnet
+| datalink counters: seconds since zeroed, bytes received, bytes sent,
+| frames received, frames sent, multicast bytes received, multicast
+| frames received, frames deferred, single collision, multiple
+| collisions, send failures and bitmap, receive failures and bitmap,
+| unrecognized destination, data overrun, system buffer unavailable,
+| user buffer unavailable.
+func 1cc34 loop_send
+note 1cc34
+| Sends the TEST LOOP message.  a5 argument list: 4(a5) flags (bit 0,
+| bit 1: whether the destination and the assistant are used), 8(a5)
+| the destination, 0xc(a5) the assistant.  Builds a 0x9000 frame with
+| FORWARD DATA functions (to the destination and/or the assistant, then
+| back to station_address) and a REPLY function with a new receipt number
+| (random_word) and the 90 bytes of test_pattern, starts the timeout
+| (loop_timer = 10) and sends it.  Saves registers.
+func 1cc40 loop_send_1
+eol 1cc60 protocol type: loopback
+func 1ccca loop_put_forward
+note 1ccca
+| Stores a FORWARD DATA function (2) with the address a3 at a0.
+note 1ccda
+| BOOT (code 6): when the verification matches (mop_check_password),
+| records the requesting host as the load host in the parameter block
+| (+0x68, +0x48 bit 7) when the boot server bit is set, and restarts the
+| server with sub_004abc(0).
+eol 1ccf0 control: boot server given?
+func 1cd2c mop_check_password
+note 1cd2c
+| Compares the verification code of the message a3 (8 bytes ending at
+| +0x19, in reverse order) with maint_password; a zero password accepts
+| anything.  Carry set when it does not match.
+note 1cd60
+| RESERVE CONSOLE (code 0xd): unless already reserved and when the
+| verification matches, records the requester (mop_console_user) and creates
+| the remote console pseudo-port: allocates 0xb50 bytes (a port block, its
+| line block at +0x352, a session at +0x4b2 and buffers) from the template
+| mop_rc_port_template, as port 9 named "REMOTE CONSOLE", stores it in entry
+| 0 of lat_circuit_table, and prepares the response frame (mop_rc_buffer,
+| code 0x13) to the console user.  Sets system_flags bit 4.  Saves
+| registers.
+func 1cd6c mop_rc_reserve_1
+eol 1cd98 port block + line block + buffers
+eol 1cdfa jmp 0x107d4: the port's output routine?
+eol 1ce5a port number 9
+eol 1cea0 protocol type: remote console
+eol 1cea6 code 0x13: CONSOLE RESPONSE
+label 1cec0 mop_rc_port_template
+note 1cec0
+| Initial contents of the remote console pseudo-port from +0xe (0x8c
+| bytes): parameters, the names "REMOTE CONSOLE".
+note 1cf4c
+| CONSOLE COMMAND AND POLL (code 0x11) from the console user: restarts
+| the reservation timer; a new message number (flags bit 0 differs from
+| mop_rc_last_ack) copies the command data (at most 0x86 bytes) into the
+| response buffer for mop_rc_poll and sets system_flags bits 5 and 7; a
+| repeated one is answered again with the last response.  Saves
+| registers.
+func 1cf58 mop_rc_command_1
+func 1cfea mop_rc_poll
+note 1cfea
+| Runs from the timer (0x546e) while the console is reserved: feeds the
+| received command characters to the pseudo-port's input (sub_0106c8),
+| collects the characters the port has output (sub_010f00, at most
+| 0xfe) into the CONSOLE RESPONSE AND ACKNOWLEDGE message and sends it.
+| Saves d6, d7 and a6.
+func 1cff6 mop_rc_poll_1
+note 1d0e4
+| RELEASE CONSOLE (code 0xf) from the console user: releases the console
+| (mop_rc_release).
+func 1d0f0 mop_rc_release_msg
+func 1d124 mop_rc_release
+note 1d124
+| Removes the remote console: ends the pseudo-port's sessions
+| (sub_00c5de), drains its output, ends HELP and TEST PORT on it, frees
+| the 0xb50 bytes and clears that entry, mop_console_user and the
+| reservation state.  Also called from 0x584c (reservation timeout).
+| Saves d0, a0, a3 and a4.
+func 1d130 mop_rc_release_1
+label 1d240 mop_sysid_mcast_hdr
+note 1d240
+| Destination of the unsolicited SYSTEM ID: the remote console multicast
+| address ab-00-00-02-00-00.
+
+# ---- 0x1d240-0x1e9c4: session management (TD/SMP) for multisession terminals
+# A port with the Multisessions characteristic talks the DEC Terminal
+# Device/Session Management Protocol with a terminal that shows several
+# sessions (VT330/VT340).  Messages are a code character and numbers coded
+# in 5-bit groups (0x20-0x3f more groups follow, 0x40-0x7f the last group,
+# 0x60 negative); names end with 0x1f.  Port block fields used: +0xcb the
+# number of sessions, +0xce flags, +0xf2.. eight session block pointers
+# (the first is the port's own local session), +0x112 8 bytes saved per
+# session, +0x19a and +0x21f two receive buffers (length byte first),
+# +0x2a4 the last message sent (repeated up to three times, +0x33f the
+# count), +0x32e the queue of output messages, +0x33c/+0x33d the protocol
+# state for the state machine at 0x3de0, +0x33e its event.  Session
+# blocks (0x160 bytes): +0 the port, +4 the LAT session, +0xc state, +0xe
+# the session number, +0x10 the slot, +0x11 counted name, +0x31 counted
+# service, +0x72 transmit credits, +0x74 credits to grant, +0x128 and
+# +0x12e/+0x12f flags, +0x152 8 saved bytes, +0x15a-+0x15f the output
+# window.
+label 1d246 tdsmp_local_name
+label 1d24c tdsmp_rx_table
+note 1d24c
+| Handlers of the messages from the terminal, {code character, routine}.
+label 1d2ac tdsmp_reply_table
+note 1d2ac
+| Handlers of the replies ("=" messages) by the code of the message they
+| answer.
+label 1d2e2 tdsmp_enable_events
+label 1d2e8 tdsmp_rx_idle_codes
+note 1d2e8
+| The messages accepted while the protocol is not running: "/", "!",
+| "=".
+label 1d2ec tdsmp_codes
+note 1d2ec
+| Counted list of the message codes, used to reset the per-code state.
+data 1d2fe 1d300 byte
+eol 1d2fe an unreferenced rts
+func 1d300 tdsmp_start
+note 1d300
+| Starts session management on the port 4(a5): sets up the receive
+| buffer pointer (+0x196), the flags, sends the "!" (enable) message and
+| enters state 2.  Saves d0, a0 and a4.
+func 1d30c tdsmp_start_1
+func 1d330 tdsmp_stop
+note 1d330
+| Stops session management on the port 4(a5): in the running state with
+| sessions, sends "." for the sessions and enters state 0xc; otherwise
+| posts event 2 to the state machine.  Saves d0, d3 and a4.
+func 1d33c tdsmp_stop_1
+func 1d36c tdsmp_reset
+note 1d36c
+| Saves registers and calls tdsmp_reset_1.
+func 1d378 tdsmp_reset_1
+note 1d378
+| Cancels the pending events of every message code (sub_005ee6 with
+| 0x300 plus the code), disconnects the sessions (tdsmp_disconnect) and
+| ends the protocol (tdsmp_end).
+func 1d3b8 tdsmp_end
+note 1d3b8
+| Leaves session management: state 0, restores the port's own session
+| as current, prints "Session management terminated" (031, after 771
+| when the terminal did not answer) and resumes the port in local mode
+| or its normal state.
+eol 1d404 771: no response from the device
+eol 1d40e 031: session management terminated
+func 1d484 tdsmp_event
+note 1d484
+| Posts the event d0 to the protocol state machine of the port a4
+| (sub_00a654 with the table at 0x3de0 and the state +0x33c); the new
+| state is stored in +0x33d, and state 0xe resets the protocol.  Saves
+| a0.
+func 1d490 tdsmp_event_1
+func 1d4b8 tdsmp_receive
+note 1d4b8
+| Called from the port input (0x11172) when a message has been
+| received: takes the buffer (+0x19a or +0x21f, by +0xce bits 2-4),
+| looks up its code in tdsmp_rx_table and calls the handler; before the
+| protocol runs (state 0xa) only "/", "!" and "=" are accepted.  Saves
+| registers.
+func 1d540 tdsmp_rx_credit
+note 1d540
+| "+": credits for a session (session number, count): adds them to +0x72
+| (at most 0x7fff); when the session had none, its output is resumed.
+func 1d5b2 tdsmp_rx_lt
+note 1d5b2
+| "<": answered with an "=" reply (result 0).
+func 1d5b8 tdsmp_rx_disconnect
+note 1d5b8
+| ".": disconnects the session (tdsmp_disconnect) and replies.
+func 1d5d6 tdsmp_rx_slash
+note 1d5d6
+| "/": with three zero numbers posts event 8.
+func 1d5f0 tdsmp_rx_enable
+note 1d5f0
+| "!": the terminal's enable message (three numbers: mode 0-2, a second
+| value, a third): cancels the retries and posts the event from
+| tdsmp_enable_events.
+func 1d642 tdsmp_rx_gt
+note 1d642
+| ">": answered with an "=" reply (result 0).
+func 1d648 tdsmp_rx_query
+note 1d648
+| "?": replies 0 when the session exists, -1 otherwise.
+func 1d66e tdsmp_rx_open
+note 1d66e
+| '"': opens a session (number, name, service): allocates a session
+| block (0x160 bytes, sub_005374) in a free slot, copies the name and
+| service (tdsmp_get_name), and replies; errors -2/-3 (the session
+| exists in a state 2/4), -4 (session limit or no memory).  A session
+| in another state is a bugcheck 0x271.
+eol 1d6aa bugcheck 0x271
+func 1d794 tdsmp_rx_reply
+note 1d794
+| "=": a reply (code, session, result -5..0): cancels the retries of that
+| code and calls its handler from tdsmp_reply_table; then sends the
+| next queued message.  Saves registers.
+func 1d7a0 tdsmp_rx_reply_1
+func 1d814 tdsmp_rx_reset
+note 1d814
+| "*": resets the protocol state of one or all sessions (cancels all the
+| pending codes, clears the credits, makes the own session current) and
+| replies; then sends "0" for the sessions.
+func 1d9ca tdsmp_rx_semicolon
+note 1d9ca
+| ";": replies and sends "<".
+func 1d9d4 tdsmp_rx_colon
+note 1d9d4
+| ":": passes the session to sub_0133fe (probably a break or attention).
+func 1da00 tdsmp_rx_select
+note 1da00
+| "#": makes the session the current one: swaps the LAT session's slot
+| buffers, sets the port's output routine (+0x34e) by the session's
+| mode, copies its name and window, and replies.
+func 1dc70 tdsmp_rx_minus
+note 1dc70
+| "-": replies, then sends "0" for the sessions.
+func 1dcac tdsmp_rx_zero
+note 1dcac
+| "0": clears the session's credits and replies.
+func 1dcdc tdsmp_send_credit_arg
+note 1dcdc
+| a5 argument list: 4(a5) the session, 8(a5) the credits.  Saves d1 and
+| a3 and sends "+".
+func 1dce8 tdsmp_send_credit_arg_1
+func 1dcf0 tdsmp_send_credit
+note 1dcf0
+| Sends "+" (session number, credits d1) and adds them to +0x74.
+func 1dcfc tdsmp_send_credit_1
+func 1dd2c tdsmp_send_lt
+note 1dd2c
+| Sends "<".
+func 1dd38 tdsmp_send_lt_1
+func 1dd4a tdsmp_send_disc_arg
+note 1dd4a
+| a5 argument list: 4(a5) the port, 8(a5) the session number.  Sends ".".
+func 1dd56 tdsmp_send_disc_arg_1
+func 1dd5e tdsmp_send_disconnect
+note 1dd5e
+| Sends "." (session number d3, 0): the session is disconnected.
+func 1dd6a tdsmp_send_disconnect_1
+func 1dd88 tdsmp_send_slash
+note 1dd88
+| Sends "/" with three zeros.
+func 1dd94 tdsmp_send_slash_1
+func 1ddb2 tdsmp_send_enable
+note 1ddb2
+| Sends "!" (mode 0, 1 or 2 by the entry point, 1, the session limit
+| from port +0x4c); entry 0x1ddba also sets +0x119 bit 0.
+label 1ddb6 tdsmp_send_enable_1
+label 1ddba tdsmp_send_enable_2
+func 1ddce tdsmp_send_enable_msg
+func 1ddf8 tdsmp_send_gt
+note 1ddf8
+| Sends ">".
+func 1de04 tdsmp_send_gt_1
+func 1de16 tdsmp_retransmit_arg
+note 1de16
+| a5 argument list: 4(a5) the port.  Repeats the last message.
+func 1de22 tdsmp_retransmit_arg_1
+func 1de26 tdsmp_retransmit
+note 1de26
+| Sends the last message (+0x2a4) again, at most three times; then gives
+| up with event 0xc (unless it was a "-").
+func 1de32 tdsmp_retransmit_1
+func 1de86 tdsmp_send_open
+note 1de86
+| Sends '"' (session number, name, service) for the session a3.
+func 1de92 tdsmp_send_open_1
+func 1dec0 tdsmp_reply_error
+note 1dec0
+| Sends an "=" reply with result -5 for all sessions.
+func 1ded2 tdsmp_reply_ok
+note 1ded2
+| Sends an "=" reply with result 0 for all sessions.
+func 1dee4 tdsmp_send_reply
+note 1dee4
+| Sends "=" (the code of the received message, session d3, result d1).
+func 1def0 tdsmp_send_reply_1
+func 1df2e tdsmp_send_semicolon
+note 1df2e
+| Replies, then sends ";".
+func 1df3a tdsmp_send_semicolon_1
+func 1df4c tdsmp_send_colon
+note 1df4c
+| a5 argument list: 4(a5) the session.  Sends ":" (session number).
+func 1df58 tdsmp_send_colon_1
+func 1df7a tdsmp_send_select_arg
+note 1df7a
+| a5 argument list: 4(a5) the session.  Sends "#".
+func 1df86 tdsmp_send_select_arg_1
+func 1df8a tdsmp_send_select
+note 1df8a
+| Sends "#" (session number): makes the session current on the
+| terminal.
+func 1df96 tdsmp_send_select_1
+func 1dfba tdsmp_send_minus
+note 1dfba
+| a5 argument list: 4(a5) the port, 8(a5) the session number.  Sends
+| "-".
+func 1dfc6 tdsmp_send_minus_1
+func 1dfe6 tdsmp_send_zero_arg
+note 1dfe6
+| a5 argument list: 4(a5) the port, 8(a5) the session number, 0xc(a5)
+| the session.  Sends "0".
+func 1dff2 tdsmp_send_zero_arg_1
+func 1dffe tdsmp_send_zero
+note 1dffe
+| Sends "0" (session number) once per session (+0x12f bit 2).
+func 1e00a tdsmp_send_zero_1
+func 1e030 tdsmp_alloc_msg
+note 1e030
+| Allocates and clears an output buffer of 0x97 bytes (sub_0053bc), the
+| same layout as the formatter's.
+func 1e050 tdsmp_window
+note 1e050
+| Saves d0, d2 and a0 and calls tdsmp_window_1.
+func 1e05c tdsmp_window_1
+note 1e05c
+| Computes in d1 the credits a session may be granted, by whether it has
+| a LAT session (+0x128) and whether it is the current one, from its
+| window (+0x15e/+0x15f) or the port's (+0x122/+0x123), or the LAT
+| session's +0x50.
+label 1e08a tdsmp_window_cases
+func 1e0d6 tdsmp_disconnect
+note 1e0d6
+| Disconnects the session d3 (0: all): marks the LAT sessions for
+| disconnection, then ends them (sub_00c636 for one, sub_00c5de for
+| all) and switches to the next session (tdsmp_next_session).
+func 1e160 tdsmp_bugcheck
+note 1e160
+| A state machine action that should not happen: bugcheck 0x270.
+eol 1e168 bugcheck 0x270
+func 1e174 tdsmp_session_range
+note 1e174
+| Prepares a loop over the sessions: d2 = the number of sessions minus 1
+| when d3 is 0 (all), else 0; d1 = -1, d6 = 0.  Carry set when the port
+| has no sessions.
+func 1e198 tdsmp_get_number
+note 1e198
+| Saves d1-d3 and calls tdsmp_get_number_1.
+func 1e1a4 tdsmp_get_number_1
+note 1e1a4
+| Decodes a number from the message: 5-bit groups, characters 0x20-0x3f
+| continue, 0x40-0x7f end it (0x60 set: negative).  Returns d0; carry
+| set at the end of the message or on a bad character.
+func 1e1e6 tdsmp_queue_msg
+note 1e1e6
+| Ends a message with 0x1c and queues it (tdsmp_output).
+func 1e1f4 tdsmp_new_msg
+note 1e1f4
+| Allocates a message buffer (a2) and returns a0 at its text and a6 at
+| its length byte, and stores the lead-in 0x14.
+func 1e214 tdsmp_free_session
+note 1e214
+| Removes the session a3 from the port a4: ends HELP on it, makes the
+| port's own session current where a3 was, frees or clears its block,
+| cancels its pending codes and decrements the session count; with no
+| sessions left ends the protocol or posts event 2.
+func 1e33e tdsmp_flush_queue
+note 1e33e
+| Clears the retry count and discards the queued output messages
+| (+0x32e).
+func 1e368 tdsmp_next_session
+note 1e368
+| Makes the next session that is marked (+0x12e bit 7) the current one
+| and starts a timer (sub_005d9a, 0x1e ticks) whose expiry
+| (tdsmp_next_timer) repeats the search.
+label 1e476 tdsmp_next_timer
+note 1e476
+| Timer routine: saves registers and calls tdsmp_next_timer_1.
+func 1e482 tdsmp_next_timer_1
+func 1e4a0 tdsmp_put_number
+note 1e4a0
+| Saves d0-d4 and a1 and calls tdsmp_put_number_1.
+func 1e4ac tdsmp_put_number_1
+note 1e4ac
+| Appends the number d0 (16 bits, signed) to the message: up to three
+| 5-bit groups, high first, as 0x20-0x3f, the last one as 0x40-0x5f (or
+| 0x60-0x7f when negative); leading zero groups are left out.
+func 1e4f8 tdsmp_set_no_response
+note 1e4f8
+| Sets port +0x12d bit 2 (the device did not answer); reached through
+| the command grammar or a state table, probably.
+func 1e500 tdsmp_queue_msg_now
+note 1e500
+| Ends a message with 0x1c and sends it at once (tdsmp_output_now).
+func 1e50e tdsmp_new_msg_if_running
+note 1e50e
+| When the protocol runs (state 0xa) starts a new message
+| (tdsmp_new_msg); else carry set.
+func 1e522 tdsmp_act_fail
+note 1e522
+| State machine action: sends an "=" error reply, starts the timeout
+| (tdsmp_timer) and enters state 0xe.
+func 1e532 tdsmp_act_ok
+note 1e532
+| State machine action: sends an "=" reply, starts the timeout and
+| enters state 0xe.
+label 1e542 tdsmp_timeout
+note 1e542
+| Timer routine: saves a4 and calls tdsmp_timeout_1.
+func 1e54e tdsmp_timeout_1
+note 1e54e
+| On the expiry: restarts the timer while +0xce bit 6 is set, otherwise
+| resets the protocol.
+func 1e566 tdsmp_cancel
+note 1e566
+| Cancels the timer events d0 (0x300 plus a message code) of the port or
+| session a4 (sub_005ee6).
+func 1e586 tdsmp_output
+note 1e586
+| Sends the message buffer a0 to the terminal (sub_012c18), or queues it
+| on +0x32e while a message is outstanding (+0x12d bit 4) or output is
+| held (+0xce bit 6).
+func 1e58e tdsmp_output_now
+note 1e58e
+| As tdsmp_output, ignoring the outstanding message.
+func 1e5d0 tdsmp_get_name
+note 1e5d0
+| Copies a name from the message to the counted string a1 (at most d2+1
+| characters, printable and eight-bit characters; leading spaces are
+| dropped) up to its terminator 0x1f.  Carry set on a bad character.
+func 1e638 tdsmp_reply_enable
+note 1e638
+| Reply handler for "!": posts event 9 (accepted, d1 = 0) or 0xa.
+func 1e64c tdsmp_reply_lt
+note 1e64c
+| Reply handler for "<": marks the sessions (+0x128 bit 4); sends ">"
+| when there were none, else tdsmp_send_opens.
+func 1e67c tdsmp_reply_disconnect
+note 1e67c
+| Reply handler for ".": completes the disconnection.
+func 1e688 tdsmp_reply_open
+note 1e688
+| Reply handler for '"': result -4 retries; otherwise grants the
+| session its pending credits and goes on with tdsmp_send_opens.
+func 1e6b2 tdsmp_send_opens
+note 1e6b2
+| Sends '"' for the next session still marked +0x128 bit 4, or when
+| none is left, "#" for the current session.
+func 1e6e2 tdsmp_reply_select
+note 1e6e2
+| Reply handler for "#": makes the session current on the port (saving
+| and restoring the 8 bytes at +0x112), for a new session prints
+| "Session management activated" (030) and resumes output
+| (sub_01324c).
+func 1e780 tdsmp_local_connect
+note 1e780
+| Completion of a message on a session block: saves registers and calls
+| tdsmp_local_connect_1.
+func 1e78c tdsmp_local_connect_1
+note 1e78c
+| Builds a command line for the session: a service name "LOCAL" (or
+| none, for a port that may not connect) gives an empty line,
+| otherwise "C <service>" (CONNECT) and the line is executed with
+| cmd_execute.
+func 1e834 tdsmp_mark_sessions
+note 1e834
+| Marks (+0x128 bit 3) the sessions d1 (or all); a session marked twice
+| posts event 2, otherwise when all are marked repeats the last message.
+| Carry set when nothing more is to be done.
+func 1e882 tdsmp_reply_zero
+note 1e882
+| Reply handler for "0": clears the credits of the sessions and grants
+| them their window (tdsmp_window).
+func 1e8b2 tdsmp_get_char
+note 1e8b2
+| Takes the next character of the message (a0, count at (a6)) into d0;
+| carry set at the end.
+func 1e8c6 tdsmp_find_session
+note 1e8c6
+| Saves d0 and a0 and calls tdsmp_find_session_1.
+func 1e8d2 tdsmp_find_session_1
+note 1e8d2
+| Finds in the session slots from d6 the next session (a3) with the
+| number d3 (or any when d3 is 0); carry set when there is none.
+func 1e908 tdsmp_find_active
+note 1e908
+| As tdsmp_find_session, skipping sessions whose state byte +0xd is 0.
+func 1e91a tdsmp_put_char
+note 1e91a
+| Appends d0 to the message (a0) and counts it in (a6).
+func 1e920 tdsmp_put_name
+note 1e920
+| Appends the counted string a1 and the terminator 0x1f.
+func 1e938 tdsmp_timer
+note 1e938
+| Starts the protocol timeout (sub_005d9a: 0x1e ticks, event 0x300,
+| routine tdsmp_timeout).
+func 1e96a tdsmp_dequeue
+note 1e96a
+| Takes the first message from the queue a1 (sub_005278).
+func 1e986 tdsmp_resume_output
+note 1e986
+| Calls sub_0128e4 (resumes the session's output).
+func 1e994 tdsmp_message
+note 1e994
+| Prints the message a1 (CR LF first) on the port a4 with fmt_print.
+func 1e9c4 tdsmp_message_connect
+note 1e9c4
+| (Starts at the beginning of the data region, but is code.)  Prints the
+| message a1 on the port a4 (fmt_print_raw) with tdsmp_local_connect as
+| its completion, which then executes the CONNECT for the new session.
+
+# ---- format and text tables in the data region used by this code
+data 1f7ca 1f7f2 ptr
+label 1f7ca eth_counter_formats
+data 1f8ee 1f902 ptr
+label 1f8ee lat_counter_formats
+data 1fd00 1fd80 ptr
+label 1fd00 port_char_formats
+note 1fd00
+| Line formats of SHOW PORT CHARACTERISTICS, then from 0x1fd20 the
+| names of the enabled characteristics (entry 0 the heading).
+data 1fd80 1fd98 ptr
+label 1fd80 port_counter_formats
+data 1fd98 1fda4 ptr
+label 1fd98 port_status_formats
+data 1fe0a 1fe2a ptr
+label 1fe0a port_status_out_texts
+data 1fe60 1fe88 ptr
+label 1fe60 port_status_in_texts
+data 1fe88 1fe8c ptr
+label 1fe88 port_summary_formats
+data 1fef0 1ff00 ptr
+label 1fef0 access_texts_left
+data 20100 20110 ptr
+label 20100 parity_texts
+data 20110 20120 ptr
+label 20110 access_texts
+data 20120 2012c ptr
+label 20120 break_texts
+data 20402 2041e ptr
+label 20402 node_state_texts
+data 205ec 205fc ptr
+label 205ec svc_state_texts
+data 20e00 20e58 ptr
+label 20e00 server_char_formats
+note 20e00
+| Line formats of SHOW SERVER CHARACTERISTICS, then from 0x20e3c the
+| names of the server's enabled characteristics.
+data 20e58 20ea0 ptr
+label 20e58 server_status_formats
+data 20ea0 20eb0 ptr
+label 20ea0 server_summary_formats

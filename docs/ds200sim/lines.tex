@@ -1,0 +1,171 @@
+% lines.tex - ds200sim manual: the serial line backends
+
+\chapter{Serial Lines}
+\label{ch:lines}
+
+The DECserver~200 has eight serial ports on four MC68681 DUARTs.  In the simulator each port can
+be connected to one backend, given with \opt{port N=BACKEND}; the console port can also be
+given with \opt{console BACKEND}.  A port given no backend has nothing connected.
+
+\section{Which port is the console}
+
+The console port is the port named in the unit's NVRAM (server parameter byte 0x58), read when
+the simulator starts; when the NVRAM is erased, it is port~1.  Unless \opt{console} says
+otherwise it is connected to \code{stdio}.  \opt{console none} leaves it unconnected.  A
+\opt{port} option for the console port takes precedence over \opt{console}.  In manufacturing
+mode there is no console (Section~\ref{sec:mfg-mode}).
+
+\section{The backends}
+
+\subsection[{stdio: standard input and output}]{\code{stdio}: standard input and output}
+
+The port is connected to the simulator's standard input and output; only one port can use it.
+When standard input is a terminal, it is put in raw mode and the escape character CTRL-] is
+active (Section~\ref{sec:escape}).  With pipes, the simulator holds the input until the port's
+receiver is enabled, and ignores the end of the input, so that a script can feed the console:
+
+\begin{lstlisting}
+build/ds200sim --network mop --nvram ds200.nvram --seconds 60 < /dev/null
+\end{lstlisting}
+
+The escape character works on pipes as well: input ending in CTRL-] \code{q} stops the
+simulator.
+
+\subsection[{tcp:PORT: a TCP port}]{\code{tcp:PORT}: a TCP port}
+
+The simulator listens on 127.0.0.1, port \code{PORT}, only on the local machine, and accepts
+one client at a time; a second client is refused while the first is connected.  Bytes pass
+unchanged in both directions, with no Telnet protocol handling; connect with a raw TCP client
+such as \code{nc 127.0.0.1 2302}.  The simulator reports when a client connects and
+disconnects:
+
+\begin{lstlisting}
+ds200sim: port 2: listening on 127.0.0.1:2302
+ds200sim: port 2: client connected
+\end{lstlisting}
+
+If the TCP port is in use, the simulator stops with exit status~2.
+
+\subsection[{pty: a pseudo-terminal}]{\code{pty}: a pseudo-terminal}
+
+The simulator creates a new pseudo-terminal and prints the name of its terminal side, for
+example
+
+\begin{lstlisting}
+ds200sim: port 3: pseudo-terminal /dev/pts/7
+\end{lstlisting}
+
+A terminal program (for example \code{screen /dev/pts/7}) or a test script opens that name.  The pseudo-terminal exists for as long as the simulator runs.
+
+\subsection[{serial:DEVICE[,local]: a serial device on the host}]{\code{serial:DEVICE[,local]}: a serial device on the host}
+\label{sec:serial}
+
+The port is connected to a serial device of the host, such as \code{/dev/ttyUSB0}, so that a
+real terminal, or anything else with a serial interface, can be attached to a simulated port:
+
+\begin{lstlisting}
+build/ds200sim --network mop --nvram ds200.nvram --realtime \
+    --port 3=serial:/dev/ttyUSB0
+build/ds200sim --network mop --nvram ds200.nvram --realtime \
+    --console serial:/dev/ttyUSB0,local
+\end{lstlisting}
+
+In a configuration file the same option is written without the dashes:
+
+\begin{lstlisting}
+port 3=serial:/dev/ttyUSB0
+\end{lstlisting}
+
+\begin{note}
+The serial device backend has been tested only with a pseudo-terminal standing in for the
+device: logging in, the device following \code{SET PORT 2 SPEED 2400}, and output held, not
+lost, while the terminal did not read.  A pseudo-terminal has no modem control lines and carries
+no breaks, so the modem signals and breaks described below have not been tested.  Testing with
+real serial hardware is pending.
+\end{note}
+
+\begin{caution}
+The simulator opens the device named, and drives its DTR and RTS lines, as soon as it starts.
+Make sure the name is that of the port the terminal is connected to, and not that of a port
+connected to other equipment.
+\end{caution}
+
+The device is opened for exclusive use, in raw mode, without waiting for DCD and without
+becoming the simulator's controlling terminal; its own settings are restored when the
+simulator stops.  The simulator stops with exit status~2 if the device cannot be opened, is not
+a terminal device, or is already in exclusive use.  It reports the device when it starts:
+
+\begin{lstlisting}
+ds200sim: port 3: serial device /dev/ttyUSB0
+\end{lstlisting}
+
+\paragraph{Line settings.}  The device's speed, character size, parity and number of stop bits
+follow what the firmware programs into that port's DUART channel; they change, for example,
+after \code{SET PORT 3 SPEED 9600}.  The terminal attached must therefore be set to match the
+DECserver port's settings, as it would be with a real unit.  The simulator reports each new
+setting once it has held for a quarter of a simulated second (the self tests and autobaud
+change it often):
+
+\begin{lstlisting}
+ds200sim: port 3: /dev/ttyUSB0 at 9600 8N1
+\end{lstlisting}
+
+A speed the host does not support is rounded to the nearest standard rate, and the report adds
+the port's own speed (``\code{(the port is at ...)}'').  The device takes the speed of the
+port's transmitter.
+
+\paragraph{Modem control.}  The device's output signals follow the simulated board:
+
+\begin{itemize}
+\item DTR follows the board's DTR for that port, which on the modem-control build comes from
+  the modem control gate array; on the DEC423 build (\opt{dec423}) DTR is always asserted.
+\item RTS follows the DUART's RTS output for the port.
+\end{itemize}
+
+The device's input signals, CTS, DSR, DCD and RI, are fed to the simulated port, whether or
+not \opt{no-modem-signals} is given.  With \code{,local} after the device name the
+device's modem inputs are ignored: CTS, DSR and DCD are treated as asserted, and RI as not.
+Use it with three-wire cables and with terminals that do not drive those signals.  If the
+device does not support the modem control requests (pseudo-terminals and some adapters do
+not), its inputs are treated in the same way, and the simulator says so when it starts.
+
+\paragraph{Breaks.}  Breaks pass in both directions: a break the simulated port sends goes out
+on the device as a line break, and a break received from the terminal arrives at the
+DECserver port as a break (for example, for the BREAK key's local switch).  A character the
+device receives with a framing or parity error reaches the port as a character with a framing
+error, as autobaud would see it on a real line.
+
+\paragraph{Pacing.}  Output is paced to the device: while the device's output buffer is full,
+the simulated transmitter waits, as it would for CTS, so that nothing is lost when the
+simulator runs faster than real time.  Use \opt{realtime} as well, so that the timing the
+terminal sees matches that of a real line.
+
+\paragraph{If the device goes away.}  If the device fails while the simulator runs (a USB
+adapter is unplugged, for example), the simulator reports it, the port counts as disconnected,
+and the simulator keeps running.
+
+\subsection[{loopback: a loopback connector}]{\code{loopback}: a loopback connector}
+
+A simulated loopback connector: the port's transmitted data comes back to its receiver, RTS is
+wired to CTS, DTR to DSR and DCD, and DSRS to SMI and RI.  With a loopback connector the line is
+simulated bit by bit, so a speed mismatch gives framing errors and a break is received as a
+break.  The boot ROM's manufacturing-mode tests use these connectors.
+
+\subsection[{none: nothing connected}]{\code{none}: nothing connected}
+
+The port has nothing attached.
+
+\section{Connected ports and modem signals}
+
+A port counts as connected while standard input is open (\code{stdio}), while a TCP client is
+connected (\code{tcp:}), or while the pseudo-terminal exists (\code{pty}).  A connected port
+sees CTS asserted, and on the modem-control build also DSR and DCD, unless
+\opt{no-modem-signals} is given; RI is never asserted.  The \code{stdio}, \code{tcp:} and \code{pty} backends drive
+no other modem signals and carry no breaks; the \code{serial:} backend passes the real
+signals and breaks as described above.
+
+\section{Speed and autobaud}
+
+Characters from the \code{stdio}, \code{tcp:} and \code{pty} backends reach the port at the
+port's own speed, whatever it is set to.  An autobauding port therefore always settles on its
+first trial speed (4800), which makes no difference to a user of those backends.

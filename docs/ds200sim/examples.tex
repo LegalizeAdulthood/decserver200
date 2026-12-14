@@ -1,0 +1,95 @@
+% examples.tex - ds200sim manual: worked examples
+
+\chapter{Worked Examples}
+\label{ch:examples}
+
+\section{An interactive unit with three users}
+
+Port~1 on the terminal, port~2 on a TCP port and port~3 on a pseudo-terminal, kept to real
+time:
+
+\begin{lstlisting}
+build/ds200sim --network mop --nvram ds200.nvram --realtime \
+    --port 2=tcp:2302 --port 3=pty
+\end{lstlisting}
+
+The simulator prints the TCP port and the pseudo-terminal's name.  From other terminal windows:
+
+\begin{lstlisting}
+nc 127.0.0.1 2302                   # port 2
+screen /dev/pts/7                   # port 3: the name the simulator printed
+\end{lstlisting}
+
+Each reaches \code{Enter username>} and \code{Local>}.  The same set-up as a configuration
+file, \code{three.cfg}:
+
+\begin{lstlisting}
+network mop
+nvram ds200.nvram
+realtime
+port 2=tcp:2302
+port 3=pty
+\end{lstlisting}
+
+\begin{lstlisting}
+build/ds200sim --config three.cfg
+\end{lstlisting}
+
+\section{A quick automated check}
+
+The self tests and the load, then stop, with the details:
+
+\begin{lstlisting}
+build/ds200sim -v --network mop --nvram ds200.nvram --seconds 60 < /dev/null
+echo "exit status $?"
+\end{lstlisting}
+
+The console's output (the 901--904 messages) appears on standard output and the simulator's
+messages on standard error; the exit status is 0.
+
+\section{The manufacturing test loop}
+
+\begin{lstlisting}
+build/ds200sim --mfg-mode --nvram mfg.nvram --leds --seconds 300
+\end{lstlisting}
+
+The self tests repeat with loopback connectors on all ports.  Add a fault to see a failure
+caught and logged:
+
+\begin{lstlisting}
+build/ds200sim --mfg-mode --nvram mfg.nvram --fault tick-timer --seconds 300
+\end{lstlisting}
+
+Self test 09 fails; the simulator stops with exit status 3 and reports the NVRAM's error log.
+The failure stays logged in \code{mfg.nvram}, and the next manufacturing-mode run with that
+file stops in the boot ROM's ``manufacturing mode with a failure logged'' loop; delete
+the file to start afresh.
+
+\section{A unit on the real LAN}
+
+As root, on Linux, with a wired interface \code{eth0} and an address no other station uses:
+
+\begin{lstlisting}
+# build/ds200sim --network eth:eth0 --realtime \
+    --ethernet 08-00-2B-1D-20-42 --nvram lan.nvram
+\end{lstlisting}
+
+The unit asks the LAN's load hosts for \code{PR0801ENG}.  Once loaded, \code{SHOW SERVICES}
+at the \code{Local>} prompt lists the LAT services announced on the LAN, and \code{CONNECT}
+reaches them.  On a wireless interface, use the interface's own address and stop
+\code{latd} first (Section~\ref{sec:wireless}).
+
+\section{A real terminal on a simulated port}
+
+With a terminal connected to the host's first USB serial adapter, on simulated port~3:
+
+\begin{lstlisting}
+build/ds200sim --network mop --nvram ds200.nvram --realtime \
+    --port 3=serial:/dev/ttyUSB0
+\end{lstlisting}
+
+Set the terminal's speed, character size and parity to those of the DECserver port
+(\code{SHOW PORT 3} at the console's \code{Local>} prompt shows them), and press RETURN.  If
+the terminal or the cable does not provide the modem signals, use
+\code{serial:/dev/ttyUSB0,local}.  As noted in Section~\ref{sec:serial}, this
+backend has so far been tested only with pseudo-terminals standing in for the device.

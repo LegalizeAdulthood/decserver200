@@ -1,0 +1,54 @@
+% parameters.tex - chapter: parameters in NVRAM
+
+\chapter{Parameters in Nonvolatile Memory}
+\label{ch:parameters}
+
+The server, port and service parameters are kept in the 2~KB EEPROM in blocks that each end with
+an additive checksum (Chapter~\ref{ch:hardware}).  The boot ROM checks the checksums, restores
+the factory values when asked, and reports bad blocks with messages 920--936; the system image
+writes the blocks when DEFINE commands change them.
+
+\section{The server block}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{lL}
+\toprule
+Byte & Parameter \\
+\midrule
+\code{0x00} & circuit timer, in 10~ms units (default 80~ms) \\
+\code{0x01} & keep-alive timer, seconds \\
+\code{0x02} & server number \\
+\code{0x04} & server type \\
+\code{0x06} & name (counted, 16) \\
+\code{0x17} & identification (counted, 40) \\
+\code{0x40} & privileged password (counted, 6; default SYSTEM) \\
+\code{0x47} & login password (counted, 6; default ACCESS) \\
+\code{0x4e} & software: the load file name (counted, 9; default PR0801ENG) \\
+\code{0x58} & console port \\
+\code{0x59} & enables: heartbeat, ODT, dump, lock, broadcast, announcements \\
+\code{0x5b} & queue limit \\
+\code{0x5c} & inactivity timer \\
+\code{0x5d} & password limit \\
+\code{0x5e} & retransmit limit \\
+\code{0x5f} & multicast timer \\
+\code{0x60} & service groups \\
+\code{0x82} & sessions limit \\
+\code{0x83} & maintenance password (8 bytes), checked by MOP BOOT \\
+\code{0x8c} & node limit \\
+\code{0x8e} & prompt (counted, 16) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Port and service blocks}
+
+Each port block (\code{0x8c} bytes) holds the receive and transmit speeds (one nibble each), the
+character size, parity, stop bits and flow control, the flow control type, modem control and its
+options (DTR wait, DSR logout, ring, signal check, dual speed), security, queueing, the terminal
+type, the preferred or dedicated service with its node and destination, the access (local,
+remote, none, dynamic) and break handling, the switch characters, the session limit, the port
+name, the username, the authorized groups and the alternate speed.
+
+Each of the ten service blocks (\code{0x46} bytes) holds a local service's name and
+identification, its flags (defined, connections enabled, queueing, password), its authorized
+ports, its password and its rating.

@@ -1,0 +1,1506 @@
+#
+#  pr0801eng-2.ann - annotations for the system image, 0x8000-0xc000: LAT queued access (Command/Status/Solicit), virtual circuits, slots and sessions
+#
+# Copyright (c) 2026 Large Scale Systems Museum
+# By Dave McGuire <mcguire@lssmuseum.org>
+#
+# Structures used throughout this region (offsets in hex):
+#   VC  = virtual circuit block (0x50 bytes, list 0x920, table 0x974)
+#   SB  = slot (session) block (0x27e bytes, table 0x9b4 by slot id)
+#   RB  = queued access request block (0x24 bytes, list 0x948)
+#   NB  = remote node block (0x68 bytes, list 0x928)
+#   PB  = port block (pointer table 0x950, eight ports)
+# See summary.md in the agent scratch directory for the layouts.
+
+# ---------------------------------------------------------------- RAM
+equ lat_frame_size 806 LAT maximum message size (Start message)
+equ lat_start_params 808 LAT version, ECO, slots, buffers, timers
+equ lat_circuit_timer_ms 80c LAT circuit timer (ms)
+equ lat_facility 80e LAT facility number (Start message)
+equ lat_product 810 LAT product type and version (Start message)
+equ lat_node_name 812 server node name (counted string)
+equ lat_node_ident 823 server identification (counted string)
+equ lat_retransmit_limit 86a VC retransmission limit
+equ lat_request_id 8e6 queued access request id counter (1-9999)
+equ lat_port_retry_mask 8e9 bit n-1: port n has a request to retry?
+equ lat_tx_watchdog_ticks 8fa VC transmit watchdog reload (ticks)
+equ lat_vc_timer_ticks 8fc VC timer reload (circuit timer/10)
+equ lat_retransmit_ticks 900 VC retransmit timer reload (ticks)
+equ lat_circuit_list 920 list head: virtual circuit blocks
+equ lat_node_list 928 list head: remote node blocks
+equ lat_service_list 930 list head: local (offered) services
+equ lat_request_list 948 list head: queued access requests
+equ port_table 950 pointers to the eight port blocks
+equ lat_circuit_table 970 VC pointers by circuit index (1-16)
+equ lat_slot_table 9b0 slot block pointers by slot id (1-64)
+equ lat_rx_messages af0 counter: LAT messages received
+equ lat_rx_out_of_seq af4 counter: Run messages out of sequence
+equ lat_tx_messages af8 counter: LAT messages transmitted
+equ lat_rx_bad_messages afc counter: illegal messages received
+equ lat_retransmissions b00 counter: VC retransmissions
+equ lat_rx_bad_slots b04 counter: illegal slots received
+equ lat_circuit_count ad8 number of virtual circuits in use
+equ lat_vc_tx_pending ac8 VC message being transmitted
+equ lat_vc_tx_next d50 VC message queued behind ac8
+equ lat_cmd_params cfc message parameter block (4 longs)
+equ lat_conn_params cd4 message parameter block (connect)
+equ lat_best_rating d90 service selection: best rating
+equ lat_best_node d92 service selection: best node block
+equ lat_best_service d96 service selection: best service entry
+equ lat_select_error d9a service selection: error code
+equ lat_select_index d9c service selection: service index
+equ lat_name_buffer d9d node name buffer (counted)
+equ lat_queue_reply_flag dae set when a queued request was answered
+
+# ------------------------------------------------------ queued access
+func 805c lat_find_port_by_name
+note 805c
+| Finds the local port whose port name matches the counted string at a1
+| (case-insensitive: bit 5 is ignored).  A port name is stored at +0x4c
+| of the port block with its length in the high nibble of the first byte
+| (0 means 16).  Returns d1 = 0 and a4 = the port block if found, else
+| d1 = 0x0a (LAT reject "port name is unknown").  Uses d0, d4, d5, a0,
+| a3, a6.
+eol 8068 a3 = port name; high nibble = length
+eol 8082 compare ignoring case
+eol 8098 reject reason 0x0a: port name unknown
+
+func 809e lat_queue_request
+label 80aa lat_queue_request_body
+note 809e
+| Starts a queued (remote) access request to a service on another LAT
+| node.  a2 = the remote node block, a3 = the connection request (service
+| name at +0, port name at +0x22), a4 = the local port block.  Allocates a
+| 0x24-byte request block, assigns the next request id (1-9999) and sends
+| a LAT Command message of type 2 (sub 0x81a0).  On success the request
+| is linked on the list at 0x948 and the carry is clear; on failure the
+| block is freed and the carry is set.
+eol 80aa 0x24-byte request block
+eol 80b4 clear 0x12 words
+eol 80be RB+8: remote node
+eol 80c2 RB+0x18: node frame size
+eol 80c8 RB+0x14: connection request
+eol 80cc RB+0x10: port
+eol 80d6 request ids wrap at 10000
+eol 80e8 RB+0x1a: request id
+eol 80f0 also in request +0x80
+eol 80f8 command type 2 (request queued access?)
+eol 810e request +0x56 -> this request block
+eol 8118 lat_request_list
+eol 8134 RB+0x22 state 1: Command sent
+eol 813a session state 0x40 (queued?)
+
+func 8164 lat_cancel_request
+note 8164
+| Sends a LAT Command of type 3 (cancel the queue entry) for the request
+| block a6 and sets its state to 2.  If the message cannot be built the
+| request is torn down (0x836e).
+eol 8164 command type 3: cancel entry
+eol 8168 RB+0x22 state 2: cancel sent
+
+label 817a lat_status_poll_timeout
+note 817a
+| Timer routine (a5 argument list: 4(a5) = request block).  Sends a LAT
+| Command of type 4 (send status of the entry) and sets the request state
+| to 3; if that fails the request is cancelled.
+func 8186 lat_send_status_command
+eol 818a command type 4: send entry status
+eol 8194 RB+0x22 state 3: waiting in queue
+
+func 81a0 lat_send_command
+label 81ac lat_send_command_body
+note 81a0
+| Builds and transmits a LAT Command message (type 0x30) for request block
+| a6; d1 = the command type (2 request queued access, 3 cancel entry, 4
+| send status).  Layout after the 8-byte LAT header: request id (+0x1a),
+| entry id (+0x1c), command type, command modifier (1), object node name,
+| subject group codes (empty), subject node name (0x812), subject port
+| name (port +0x4c), subject description (empty), object service name
+| and object port name (connection request +0 and +0x22), end of
+| parameters.  Carry set if no buffer was available.
+eol 81b0 fixed part of the message
+eol 81ba object node name length + 5
+eol 81c8 port name length (0 means 16)
+eol 81e2 LAT message type 0x30: Command
+eol 81ee request id
+eol 81f2 entry id
+eol 81f6 command type
+eol 81fa command modifier: bit 0 set
+eol 81fe object node name
+eol 8206 subject group codes: none
+eol 8208 subject node name (this server)
+eol 8216 subject port name
+eol 8222 subject description: none
+eol 8224 object service name
+eol 822c object port name
+eol 8234 no parameters
+eol 8238 transmit with retransmission
+
+func 8242 lat_copy_counted
+note 8242
+| Copies the counted string at a5 (length byte and text) to a0 and
+| advances a0.  Uses d0.
+
+func 824e lat_build_header
+label 825a lat_build_header_body
+note 824e
+| Allocates a transmit buffer for a LAT non-circuit message (sub 0x722e)
+| and fills in the Ethernet and LAT headers.  d0 = the message type byte
+| (0x30 Command, 0x34 Status, 0x38 Solicit Information), d1 = the length.
+| a6 = the request block: the buffer replaces RB+0xc and is addressed to
+| the node in RB+8.  Header: destination (node +0x48), source (0x800),
+| protocol type 0x6004, type, format 0, high version 5, low version 5,
+| current version 5, ECO 1, frame size (0x806, little-endian).  Returns
+| a1 = the buffer descriptor, a0 = the first byte after the header, and
+| the carry set if no buffer was available.
+eol 8272 RB+0xc: message being sent
+eol 8288 destination: the remote node's address
+eol 8292 source: our station address
+eol 82a0 LAT protocol type
+eol 82a4 message type
+eol 82a6 format 0
+eol 82a8 highest protocol version 5
+eol 82ac lowest protocol version 5
+eol 82b0 current protocol version 5
+eol 82b4 protocol ECO 1
+eol 82be frame size, little-endian
+
+label 82c4 lat_request_retransmit
+note 82c4
+| Retransmission timer routine for a request block (a5 argument list:
+| 4(a5) = request block).  Resends the last message up to three times;
+| after that it frees the buffer and calls the action for the request's
+| state from the table at 0x833e (1: no response, 2: cancelled, 3: give
+| up waiting, 4: solicit failed, 5: status not answered).
+func 82d0 lat_request_retransmit_body
+eol 82d4 RB+0x20: retransmissions so far
+eol 82e4 descriptor bit 2: retransmission
+eol 82f0 give up: stop the timer
+eol 8316 dispatch on RB+0x22 state
+data 833e 835c struct:w,c
+label 833e lat_request_timeout_table
+eol 833e state 1: no response
+eol 8344 state 2: cancel unanswered
+eol 834a state 3: no status
+eol 8350 state 4: solicit unanswered
+eol 8356 state 5: status unanswered
+entry 835c
+label 835c lat_request_timeout_status
+eol 835c state 5: mark the port for a retry
+func 836e lat_request_free_call
+note 836e
+| Calls lat_request_free (0x846c) for the request block a6.
+
+func 838a lat_send_solicit
+label 8396 lat_send_solicit_body
+note 838a
+| Sends a LAT Solicit Information message (type 0x38) for request block
+| a6: solicit id (RB+0x1c), response timer 1, three zero bytes (empty
+| names and group codes), the server's node name, and two zero bytes.
+| Sets the request state to 4.  Carry set if no buffer.
+eol 839a LAT message type 0x38: Solicit Information
+eol 83a6 solicit identifier
+eol 83aa response timer
+eol 83c8 RB+0x22 state 4: solicit sent
+
+func 83da lat_send_status
+label 83e6 lat_send_status_body
+note 83da
+| Sends a LAT Status message (type 0x34) about a queue entry that this
+| server holds for a remote node.  a1 = the queue entry (entry id at
+| +0x12).  Fields after the header: status retransmit timer 60
+| (little-endian), entry count 1, the server's node name, then the entry
+| built by sub 0x7172.  Sets the request state to 5.  Carry set on
+| failure.
+eol 83ee LAT message type 0x34: Status
+eol 83fe 60, little-endian: retransmit timer
+eol 8402 one entry
+eol 841c append the status entry (d0 = length)
+eol 8438 bit 2: this server is the subject
+eol 8444 second buffer segment: the entry
+eol 8454 RB+0x22 state 5: status sent
+
+func 846c lat_request_free
+label 8478 lat_request_free_body
+note 846c
+| Frees a queued access request (a5 argument list: 4(a5) = request
+| block): stops its timers, unlinks it from 0x948, frees the pending
+| transmit buffer, clears the back pointer in the connection request
+| (+0x56) and frees the block.
+
+label 84e6 lat_rx_status
+note 84e6
+| Handles a received LAT Status message (type 0x34; a3 = the received
+| frame, LAT header at +0xe).  +0x16 is the status retransmit timer
+| (seconds, little-endian), +0x18 the entry count, +0x19 the subject node
+| name.  Each entry (word aligned) has: +0 length, +1 status flags, +4
+| request id, +6 entry id, +0xa queue position.  Each entry is matched
+| with a request block by request id and handled according to the
+| request's state: a rejected request (flag bit 7) fails with message 772;
+| otherwise the entry id and position are recorded, the position is
+| reported to the user (message 017), and a timer is started for the next
+| poll (6000 ticks) or for the status time-out (timer*500 ticks).
+func 84f2 lat_rx_status_body
+eol 84f8 status retransmit timer
+eol 8502 number of entries
+eol 850a skip the subject node name
+eol 8510 entries are word aligned
+eol 8526 RB+0x23 bit 1: entry id known?
+eol 852e request id of this entry
+eol 8564 state 1: Command sent?
+eol 856e entry flag bit 1
+eol 857e entry flag bit 7: rejected?
+eol 85a6 RB+0x1c: entry id
+eol 85b6 queue position
+eol 85be entry flag bit 3: no periodic status
+eol 85c6 RB+0x23 bit 0: waiting for status
+eol 85d2 time-out = timer * 500 ticks
+eol 8614 poll again after 6000 ticks
+eol 8636 state 2: cancel sent
+eol 863e entry flag bit 2: entry deleted
+eol 8654 entry flag bit 7
+eol 865e entry flag bit 2: entry deleted
+eol 867c accepted: connection proceeds
+eol 86ac next entry, word aligned
+
+func 86be lat_report_queue_position
+note 86be
+| Tells the user of the request a6 his position in the remote queue
+| (d3) when it has changed (RB+0x21): message 017 "... at position N to
+| <service>", with "on node <node>" added when the node name differs
+| from the service name.
+eol 86c2 RB+0x21: last position reported
+eol 86da "\r\nLocal -" prefix
+eol 8706 message 017 with node name
+eol 870e message 017 without node name
+eol 872a print to the port
+
+label 8740 lat_rx_response_info
+note 8740
+| Handles a received LAT Response Information message (type 0x3c; a3 =
+| the frame).  Finds the request in state 4 whose solicit id matches
+| +0x16, looks up the responding node by the source node name (the third
+| counted field from +0x24) and, if it is known, records the node's flags
+| from +0x1a in node +0x1a bits 1-2, sets bit 4, marks the port in 0x8e9
+| and retries the port's connection (sub 0x7a40).  Otherwise the request
+| is freed.
+func 874c lat_rx_response_info_body
+eol 875a state 4: solicit sent
+eol 8762 solicit identifier
+eol 879c skip two counted names
+eol 87aa find the node by name
+eol 87b8 node +0x1a bit 4: response received
+eol 87de mark the port for a retry
+
+label 87ea lat_status_timeout
+note 87ea
+| Timer routine: no Status message arrived in time for a queued request
+| (a5 argument list: 4(a5) = request block).  Cancels the entry and
+| reports message 210 "... time-out" to the user.
+func 87f6 lat_status_timeout_body
+eol 87fe message 210: time-out
+func 8806 lat_request_failed
+label 8812 lat_request_failed_body
+note 8806
+| The remote node rejected or failed a queued request (a5 argument list:
+| 4(a5) = request block): reports message 772 "... failed, error or no
+| response from ..." and ends the session.
+eol 8812 message 772
+func 881a lat_request_canceled
+label 8826 lat_request_canceled_body
+note 881a
+| Cancels a queued request on behalf of the user (a5 argument list: 4(a5)
+| = request block): sends the cancel, reports message 018 "Queued ... to
+| ... canceled" and ends the session.  The three entry points share the
+| code at 0x8834, which prints the message in a2 to the port, resets the
+| session's state and frees the request.
+eol 882e message 018
+eol 8834 a6 = request block
+eol 884a release the session's buffers
+eol 8872 lat_cmd_params
+eol 8878 "\r\nLocal -" prefix
+eol 887e port +0x180: service name
+eol 8898 print the message
+eol 88a8 session state 1
+eol 88ba port input handler: 0x107d4
+eol 88d6 one session fewer in use
+eol 8908 end the session (sub 0x1270c)
+eol 8918 state 2: the cancel is still out
+
+label 8926 lat_request_solicit_failed
+note 8926
+| Request table action for state 4 (the Solicit Information was not
+| answered): marks the node in RB+8 (+0x1a bits 2 and 4 set, bit 3
+| cleared), marks the port in 0x8e9 and retries the connection.
+func 8932 lat_request_solicit_failed_body
+eol 8942 node +0x1a bit 4: answered
+eol 8948 node +0x1a bit 2
+eol 894e node +0x1a bit 3
+
+func 8960 lat_check_port_service
+label 896c lat_check_port_service_body
+note 8960
+| Checks the service named at a2+0x6b (counted, may be empty).  If it is
+| a local service (sub 0x8a7a returns 1 for a service on this server),
+| it must be enabled (+0x2b bit 0) and accept connections (+0x2b bit 1).
+| Returns the carry clear and d1 = 0 if acceptable, else the carry set
+| and d1 = 7 (no such service) or 8 (service disabled).
+eol 8974 reject 7: no such service
+eol 8984 service +0x2b bit 0: enabled
+eol 898c service +0x2b bit 1: connections allowed
+eol 8994 reject 8: service disabled
+
+func 89a4 lat_announce_services
+label 89b0 lat_announce_services_body
+note 89a4
+| Calls sub 0x6cb0 for every local service on the list at 0x930 that is
+| enabled (+0x2b bit 0), probably to rebuild its rating, then, if bit 1 of
+| 0xc84 is set, sub 0x5f54 (probably sends a service announcement).
+
+func 89f8 lat_free_tx_buffer
+label 8a04 lat_free_tx_buffer_body
+note 89f8
+| Releases the transmit buffer descriptor a2.  If it is still being
+| transmitted (bit 4 of +8) it is only marked to be freed when done (bits
+| 0 and 1); otherwise its data segments (count at +0xe, segments of
+| length word and address long from +0x10) and the descriptor are freed.
+eol 8a04 descriptor bit 4: on the transmit queue
+eol 8a1c number of segments
+eol 8a28 free the segment's data
+
+func 8a3c lat_session_restart
+note 8a3c
+| Calls sub 0xa976 (port, a2, port) to restart the session of the port
+| a4 with the connection request a2.
+
+func 8a5e lat_call_7cb8
+note 8a5e
+| Calls sub 0x7cb8 with d0 as its argument.
+
+func 8a7a lat_lookup_service
+note 8a7a
+| Calls sub 0x1c340 (a1, a1, d0): looks up the service whose counted name
+| is at a1; returns d0 = 1 and a0 = the service entry when the service is
+| offered by this server.
+
+func 8a9c lat_call_7084
+note 8a9c
+| Calls sub 0x7084 with a0 as its argument.
+
+func 8ab8 lat_request_transmit
+note 8ab8
+| Transmits the buffer a2 for request block a6 (sub 0x1c752) and starts
+| the retransmission timer (100 ticks, routine 0x82c4).  The retry count
+| RB+0x20 is reset unless this is a retransmission (bit 2 of +8).
+eol 8ab8 bit 2: retransmission
+eol 8ac4 bit 4: on the transmit queue
+eol 8ae2 100 ticks
+
+# ------------------------------------------------- virtual circuit: send
+func 8b02 lat_vc_send_run
+note 8b02
+| Builds a LAT Run message on the virtual circuit a6 and passes it to the
+| transmitter.  The message buffer (VC+0x10) holds the Ethernet and LAT
+| headers; the descriptor (VC+0xc) gets one segment per slot (a 4-byte
+| slot header and the slot's data), at most 17 segments.  The routine
+| visits the slot blocks of the circuit round robin from VC+0x4c and adds
+| for each a data slot (Data-A from the port's output buffer, Data-B
+| with port settings at port +0x15a, credits only, or an empty slot),
+| charging the length rounded to even plus 4 to the message budget at
+| VC+0x3c.  Queued reject slots from VC+0x32 come last.  The slot count
+| goes into the header byte +0xf; when nothing needs to be sent (and
+| this circuit is the slave) the response-required bit is managed through
+| VC+0x2b/0x2c.  Finally sets the timers and transmits (sub 0x909c).
+eol 8b06 VC+0x3e bit 0: message outstanding
+eol 8b0e VC+0x24: transmit watchdog
+eol 8b16 watchdog expired: abandon it
+eol 8b1e header +0xf: number of slots
+eol 8b22 VC+0x1e: next sequence number
+eol 8b26 clear the response requested bit
+eol 8b30 one segment: the header
+eol 8b36 a2 -> next segment entry
+eol 8b3c VC+0x3f bit 0: data waiting
+eol 8b46 budget = maximum message size
+eol 8b4c VC+0x4c: round-robin position
+eol 8b52 VC+0x44: first slot block
+eol 8b62 mask interrupts to level 3
+eol 8b70 SB+0x45: credits held from remote
+eol 8b74 SB+0x47: credits to return
+eol 8b7a send credits in an empty slot
+eol 8ba0 SB+0x1e bit 0: slot to be stopped
+eol 8bb0 SB+0x1c bit 1: port session
+eol 8bb8 SB+0x1c bit 0: data in slot buffer
+eol 8bc8 SB+0x1d bit 2: port settings changed
+eol 8bd0 queue a Data-B slot (sub 0xa4d0)
+eol 8bd4 SB+0x1d bit 3: Data-B pending
+eol 8bdc port +0x15a: Data-B slot buffer
+eol 8be4 port +0x124 bit 0: output data ready
+eol 8bf4 port +0x11a: current output buffer
+eol 8bf8 mask interrupts to level 5
+eol 8c06 port +0x122: bytes in the buffer
+eol 8c14 a data slot needs a credit
+eol 8c1c 4 + length, rounded to even
+eol 8c2a swap in the slot block's spare buffer
+eol 8c32 slot header: destination slot id
+eol 8c38 source slot id
+eol 8c3e byte count, filled in by 0x8c06
+eol 8c42 type 0 (Data-A), credits added below
+eol 8c4e port +0x17a -> +0x123
+eol 8c58 port +0x11e: fill pointer
+eol 8c66 port +0x124 bit 1: output was full
+eol 8c7a resume port output (sub 0x131f2)
+eol 8cb2 segment length
+eol 8cb4 credits to return in the low nibble
+eol 8cc6 segment address
+eol 8cc8 one segment more
+eol 8ccc count bytes sent
+eol 8cd0 SB+0x4a bit 1: in this message
+eol 8cde at most 17 segments
+eol 8cec SB+0x1d bit 4: second Data-B
+eol 8d7c 0xa0: Data-B slot
+eol 8dbc list exhausted: wrap around
+eol 8dc8 VC+0x32: queued reject slots
+eol 8de2 end of the segment array
+eol 8df0 a 4-byte slot with no data
+eol 8e00 VC+0x2d: bitmap of slots sent
+eol 8e08 budget exhausted: resume here next time
+eol 8e28 number of slots
+eol 8e30 node +0x64: counter block
+eol 8e3c node counter +0x2c: slots sent
+eol 8e48 VC+0x3e bit 6: we are the slave
+eol 8e50 VC+0x2b: previous slot count
+eol 8e6a any slot still has data?
+eol 8e70 no: response not required
+eol 8e76 VC state 10 (balanced, idle?)
+eol 8e82 set the response requested bit
+eol 8e90 VC state 4
+eol 8e9e set the timers and transmit
+eol 8eb8 slot event 8: message sent
+eol 8eca VC+0x22: circuit timer
+func 8ed8 lat_count_slot_bytes
+note 8ed8
+| Adds the byte count of the slot header a1 to the node counter at
+| +0x24 (bytes sent) of the node block of circuit a6.
+
+func 8ef4 lat_vc_send_start
+label 8f00 lat_vc_send_start_body
+note 8ef4
+| Builds a LAT Start message on circuit a6: type 6 (Start, from the
+| master) or 4 (Start, from the slave, VC+0x3e bit 6), no slots,
+| destination and source circuit ids, then the start parameters copied by
+| the table at 0x8fd8: maximum message size, protocol version and ECO,
+| maximum slots, data link buffers, circuit timer and keep-alive timer,
+| facility number, product type and version, slave node name, master
+| node name (the remote node and this server, in that order for the
+| role), the server identification, and an empty parameter list.  The
+| circuit timer is replaced by 0x80c/10 (10 ms units) and the product
+| version by 3.  Then sets the timers and transmits.
+eol 8f1e 4: Start from the slave
+eol 8f2a 6: Start from the master
+eol 8f36 destination circuit id
+eol 8f3a source circuit id
+eol 8f3e sequence and acknowledgment
+eol 8f44 remote node name
+eol 8f66 our node name
+eol 8f78 length so far: headers
+eol 8f7c field table: length, address
+eol 8f8a positive: copy that many bytes
+eol 8f8e zero: counted string
+eol 8f92 negative: copy reversed
+eol 8fae no parameters
+eol 8fb8 circuit timer in 10 ms units
+eol 8fc4 product version 3
+eol 8fca frame length
+data 8fd8 8ff4 struct:w,w
+label 8fd8 lat_start_fields
+eol 8fd8 0x806: maximum message size (LE)
+eol 8fdc 0x808: version ... keep-alive
+eol 8fe0 0x80e: facility number (LE)
+eol 8fe4 0x810: product type and version
+eol 8fe8 slave node name (0xd3d)
+eol 8fec master node name (0xd2c)
+eol 8ff0 0x823: server identification
+
+func 8ff4 lat_vc_send_stop
+label 9000 lat_vc_send_stop_body
+note 8ff4
+| Sends a LAT Stop message on circuit a6 (once: VC+0x3e bit 3 records
+| that the circuit is stopping; a second call ends the circuit with sub
+| 0xcf06).  Type 8 (slave) or 0x0a (master), no slots, destination
+| circuit id, source circuit id 0, the stop reason from VC+0x40 and an
+| empty reason text.
+eol 9000 VC+0x3e bit 3: Stop sent
+eol 901a 8: Stop from the slave
+eol 9022 0x0a: Stop from the master
+eol 902c source circuit id 0
+eol 9030 destination circuit id
+eol 9036 stop reason
+eol 903c reason text: none
+eol 904a 0x18 bytes
+entry 905e
+label 905e lat_vc_copy_slave_state
+note 905e
+| Circuit table action: copies VC+0x2a to VC+0x23.
+label 9066 lat_vc_timer_event
+note 9066
+| Circuit table action for the circuit timer (state 14, events 1 and 2):
+| if the last message did not request a response it sends a new Run
+| message, otherwise it runs the retransmission check; the circuit timer
+| VC+0x22 is set to 200 ticks.
+func 9072 lat_vc_timer_event_body
+eol 9076 response requested bit
+eol 907e VC+0x22: 200 ticks
+
+func 909c lat_vc_transmit
+note 909c
+| Completes the header of the message a0 of circuit a6 (sequence number
+| VC+0x1e at +0x14, acknowledgment VC+0x1f at +0x15), resets the retry
+| count, loads the retransmit timer (1 tick for a slave, else 0x900) and
+| the transmit watchdog (0x8fa), and transmits the descriptor a3.  For the
+| node at 0xc86 (probably the local node, a loop-back circuit) the
+| message is delivered internally through 0xac8/0xd50 (sub 0x9d52).
+eol 909c message sequence number
+eol 90a2 acknowledgment number
+eol 90a8 VC+0x26: retransmissions
+eol 90b4 VC+0x28: retransmit countdown
+eol 90ca VC+0x24: transmit watchdog
+eol 90d2 VC+0x3e bit 0: message outstanding
+eol 90da 0xc86: the local node?
+eol 9100 bugcheck 0x253: two messages pending
+eol 9120 Ethernet transmit (sub 0xe512)
+
+func 9126 lat_vc_retransmit_check
+label 9132 lat_vc_retransmit_check_body
+note 9126
+| Circuit timer work for circuit a6: runs the transmit watchdog, counts
+| down the retransmit timer (VC+0x28) and, when it expires, retransmits
+| the outstanding message.  After 0x86a attempts the circuit fails (slot
+| reasons 7, circuit event 4) and the node's circuit count is cleared.
+| The first retransmission is counted in node counter +0x10 and 0xb00;
+| from the second on the Ethernet layer is reset (sub 0x4ea8, 0xb6e).
+| A slave retransmits immediately with the latest acknowledgment and
+| sends an extra Run for a missing acknowledgment (sub 0x9254).
+eol 9146 VC+0x28: retransmit countdown
+eol 9158 node counter +0x10: retransmissions
+eol 917c counter 0xb6e
+eol 9184 retransmission limit
+eol 9196 circuit event 4: VC failure
+eol 91a6 node +0x51: circuits to the node
+eol 91c6 acknowledged all but the last?
+eol 91e4 refresh the acknowledgment number
+
+func 9254 lat_vc_send_ack
+label 9260 lat_vc_send_ack_body
+note 9254
+| Sends a separate Run message with no slots on circuit a6 (type 0, the
+| next sequence number VC+0x21+1 and acknowledgment VC+0x1f), in a newly
+| allocated 0x8e-byte buffer that is freed after transmission.  Never
+| used for the local node (bugcheck 0x252).
+eol 9280 descriptor and 0x16-byte frame
+eol 929a one segment of 0x16 bytes
+eol 92aa descriptor +0xa: circuit
+eol 92ae bit 0: free after transmission
+eol 92b8 destination: the node
+eol 92c0 source: our station address
+eol 92cc LAT protocol type
+eol 92d0 Run, no response requested
+eol 92d4 no slots
+eol 92de sequence number
+eol 92e4 acknowledgment number
+
+func 92ee lat_tx_done
+note 92ee
+| Transmit completion for a LAT message (a5 argument list: 4(a5) = the
+| buffer descriptor).  For a circuit message (descriptor +0xa = circuit)
+| it counts the message (0xaf8 and node counter +8, unless the transmit
+| failed: +0x76), clears the outstanding flag, frees the reject slots
+| that were sent (VC+0x2d bitmap, queue VC+0x32), frees a temporary
+| descriptor (+8 bit 0) and ends a stopping circuit.  For other messages
+| it retries a failed transmit up to five times (0x90e = 120), else frees
+| the buffers as the descriptor flags say (+8 bit 0: descriptor, bit 1:
+| segments, bit 3: keep).
+eol 9306 +0x76: transmit status
+eol 930c counter: LAT messages sent
+eol 931e node counter +8: messages sent
+eol 9322 not outstanding any more
+eol 9328 VC+0x2d: reject slots sent
+eol 9360 VC+0x2e: queued reject slots
+eol 937e VC+0x3e bit 3: stopping
+eol 93a6 +9: transmit attempts
+eol 93b2 retry after 120 ticks?
+eol 9400 0x8b1 bit 5
+
+func 9414 lat_vc_data_pending
+label 9420 lat_vc_data_pending_body
+note 9414
+| Looks for a slot of circuit a6 that still has data or a Data-B slot to
+| send and holds a credit (SB+0x45).  Sets VC+0x3f bit 0 and returns the
+| carry set if one is found, else clears the carry.
+
+# ---------------------------------------------- virtual circuit: receive
+func 9470 lat_rx_message
+note 9470
+| Receives a LAT message (a5 argument list: 4(a5) = the frame, Ethernet
+| header at +0, LAT header at +0xe).  Command, Status, Solicit and
+| Response Information messages (0x30, 0x34, 0x38, 0x3c) go to sub
+| 0x74bc.  Otherwise the message is a virtual circuit message: +0xe type
+| (bits 7-2: 0 Run, 1 Start, 2 Stop; bit 1 from the master; bit 0
+| response requested), +0xf slot count, +0x10 destination circuit id
+| (low byte = circuit index), +0x12 source circuit id, +0x14 sequence,
+| +0x15 acknowledgment.  The message is checked and turned into a circuit
+| event (sub 0xa620): 5 Start, 6 Stop, 7 Run in sequence, 8/9/10 errors,
+| 11 response requested.  A Start from a new master creates a slave
+| circuit (sub 0xbba4); a message for no circuit is answered with a
+| Stop (reason 2, or 7 when 16 circuits are in use).  The frame is freed
+| afterwards unless it is the one at 0xad4.
+eol 9474 a6 = 0: no circuit yet
+eol 947c LAT message type
+eol 9480 0x34: Status
+eol 9486 0x3c: Response Information
+eol 948c 0x30: Command
+eol 9492 0x38: Solicit Information
+eol 94a0 counter: LAT messages received
+eol 94a6 destination circuit index
+eol 94aa at most 16 circuits
+eol 94b6 type 0: Run
+eol 94be find the circuit (sub 0x9c88)
+eol 94d6 source circuit id must match
+eol 94de response requested?
+eol 94e6 circuit event 11: respond
+eol 94ee acknowledgment number
+eol 94f4 sequence number as expected?
+eol 94fe acknowledge it
+eol 9506 circuit event 7: Run in sequence
+eol 9512 counter: out of sequence
+eol 9518 node counter +4: out of sequence?
+eol 951e multicast source?
+eol 9528 learn the node's address
+eol 9544 circuit event 10: out of sequence
+eol 9550 clear the response requested bit
+eol 9556 type 1: Start
+eol 955e Start from the slave
+eol 9598 circuit event 5: Start
+eol 95a4 Start from a master
+eol 95bc find the slave circuit by node
+eol 95c2 16 circuits in use?
+eol 95d2 create a slave circuit
+eol 95f2 type 2: Stop
+eol 9612 stop reason -> slot reasons
+eol 963a circuit event 6: Stop
+eol 9646 error: circuit unknown or bad
+eol 964c remember the remote circuit id
+eol 9652 stop reason 2: illegal message
+eol 9662 circuit event 10
+eol 9674 circuit event 8
+eol 9680 circuit event 9
+eol 968c stop reason 7: no resources
+eol 969a stop reason 2: illegal message
+eol 969e descriptor and frame for the Stop
+eol 96b8 frame at descriptor +0x78
+eol 96cc source: our station address
+eol 96da LAT protocol type
+eol 96de type 0x0a: Stop from the master
+eol 96e2 destination: the sender's circuit
+eol 96f8 stop reason
+eol 971e counter: illegal messages
+eol 972a node counter +0xc: illegal messages
+eol 9736 stop reason 2: illegal message
+eol 9742 end the circuit
+eol 9746 0xad4: frame kept by the caller
+
+func 9776 lat_vc_rx_slots
+note 9776
+| Circuit table action for a Run message in sequence: processes the slots
+| of the message a3 on circuit a6 (a2 = the node block).  Slots begin at
+| +0x16; each has a 4-byte header (+0 destination slot id, +1 source slot
+| id, +2 byte count, +3 type in bits 7-4 and credits in bits 3-0) and is
+| padded to even length.  Data-A slots (type 0) deliver data to the
+| session's buffers (sub 0xa726), Data-B (0xa) carries port settings,
+| Start (9) opens a session (to the slave: sub 0xb51a), Stop (0xd),
+| Reject (0xc) and Attention (0xb) become slot events (sub 0xa63a).  The
+| credits in every slot are added to SB+0x45.  A bad slot stops the
+| circuit with reason 2.  Counts slots received in node counter +0x28 and
+| bytes in +0x20.
+eol 977c number of slots
+eol 9790 node counter +0x28: slots received
+eol 9796 first slot header
+eol 979c destination slot id
+eol 97a0 0: Start slot for a new session
+eol 97a4 slot ids 1-64
+eol 97b4 slot block by slot id
+eol 97b8 slot of another circuit?
+eol 97c0 type and credits
+eol 97c4 bit 7: control slot
+eol 97c8 credits
+eol 97cc SB+0x45: credits held
+eol 97da source slot id
+eol 97de SB+0x44: remote slot id
+eol 97e4 mismatch: stop the slot
+eol 97f4 slot event 9
+eol 9802 byte count
+eol 980a SB+0x46: credits we extended
+eol 9816 at most 250 data bytes
+eol 981c we are the slave?
+eol 9828 port +0x10: 1 (flow control?)
+eol 9840 remove XOFF and XON
+eol 987c SB+0x1c bit 3: first buffer full
+eol 9884 SB+0x2a: second receive buffer
+eol 9890 SB+0x26: first receive buffer
+eol 9894 node counter +0x20: bytes received
+eol 9898 copy the slot (header included)
+eol 98a4 SB+0x32: session flags
+eol 98ce deliver to the port (sub 0x12f74)
+eol 98d6 control slot type
+eol 98ec 0xa0: Data-B
+eol 9910 0x90: Start
+eol 991e slot event 2: Start received
+eol 9928 reason -> slot event codes
+eol 9946 SB+0x4a bit 0
+eol 9950 SB+0x48: reason class
+eol 9954 SB+0x49: message code
+eol 9958 0xd0: Stop
+eol 995e slot event 3: Stop
+eol 9968 0xc0: Reject
+eol 996e slot event 4: Reject
+eol 9978 0xb0: Attention
+eol 9980 slot event 5: Attention
+eol 9994 next slot: 4 + count, rounded
+eol 99a4 slot id 0
+eol 99ac must be a Start slot
+eol 99b4 and only to a slave circuit
+eol 99c6 a host opens a session to a port
+func 99e0 lat_count_rx_bytes
+note 99e0
+| Adds d0 to node counter +0x20 (bytes received) of node block a2.
+func 99ee lat_slot_credit_arrived
+note 99ee
+| Called with d0 = the credits that arrived for slot a5.  If the slot was
+| waiting for a credit to send data, marks the circuit as having data
+| (VC+0x3f bit 0) and raises circuit event 11.
+data 9a28 9a45 byte
+label 9a28 lat_stop_reason_table
+note 9a28
+| Circuit stop reasons (0-8) and the slot reason class and message code
+| given to every session of a circuit that the remote node stopped.
+| Three bytes per entry: reason, class, message; the two bytes after the
+| last entry are the default.
+data 9a45 9a78 byte
+label 9a45 lat_slot_reason_table
+note 9a45
+| Slot Stop/Reject reasons (0-15, the low nibble of the slot type byte)
+| and the slot reason class and message code for them.  Three bytes per
+| entry; the two bytes after the last entry are the default.  The LAT
+| reasons are 1 user requested disconnect, 2 system shutdown, 3 invalid
+| slot, 4 invalid service class, 5 insufficient resources, 6 service in
+| use, 7 no such service, 8 service disabled, 9 service not offered by
+| the port, 0xa port name unknown, 0xb invalid password, 0xc entry not
+| in queue, 0xd immediate access rejected, 0xe access denied, 0xf
+| corrupted solicit request, 0x10 function not supported, 0x11 session
+| cannot be started, 0x12 queue entry deleted, 0x13 illegal request
+| parameters (the table covers 0-0xf).
+
+func 9a78 lat_slot_rx_data
+label 9a84 lat_slot_rx_data_body
+note 9a78
+| Delivers or retries the data of slot block a5 (a5 argument list: 4(a5)
+| = slot block); also the routine of a 3000-tick retry timer.  For a
+| session that collects a password or similar (SB+0x33 bit 7), the
+| slot's data is appended to the buffer at SB+0x34 up to the length in
+| the connection request +0x4c, and compared with the expected text;
+| a failed count (connection request +0x4a) ends the session (slot event
+| 9).  Otherwise the buffer is passed on.  Returns the carry set when the
+| data must wait.
+eol 9aa0 SB+0x32 bit 0
+eol 9ab2 SB+0x33 bit 7: collecting input
+eol 9aba port +0x129 bit 2
+eol 9ace expected length
+eol 9ad2 SB+0x34: collection buffer
+eol 9aea byte count of the slot
+eol 9b0c length collected
+eol 9b14 complete?
+eol 9b22 timer key 0x30
+eol 9b4c compare with the expected text
+eol 9b60 SB+0x3c: matches
+eol 9b6a request +0x4a: attempts left
+eol 9b96 port +0x122: bytes in buffer
+eol 9be6 3000 ticks
+eol 9c08 retry later
+eol 9c22 circuit event 11: data to send
+eol 9c34 slot event 9: give up
+
+func 9c88 lat_find_circuit
+note 9c88
+| Finds the circuit addressed by the destination circuit id of the
+| received message a3 (+0x10: index in the low byte, check byte +0x11).
+| Returns a6 = the circuit, a2 = its node block and the carry clear, or
+| the carry set.  Counts the message in node counter +0 (messages
+| received).
+eol 9c8a circuit index
+eol 9c94 lat_circuit_table
+eol 9ca2 check byte of the circuit id
+eol 9cb8 node counter +0: messages received
+eol 9cc0 the whole id must match
+
+func 9cd2 lat_find_slave_circuit
+label 9cde lat_find_slave_circuit_body
+note 9cd2
+| Finds an existing slave circuit (VC+0x3e bit 6) to the node that sent
+| the Start message a3, matched by source address and by the master node
+| name in the message.  Returns a6 and the carry clear, or the carry set.
+eol 9cee source address
+eol 9d0e master node name in the Start
+
+func 9d2e lat_count_node_error
+note 9d2e
+| Increments the node counter at offset d0 of the counter block of node
+| a2 (+0x64).  Bugcheck 0x231 if the node has no counter block.
+eol 9d42 bugcheck 0x231: no counter block
+
+func 9d52 lat_loopback_deliver
+label 9d5e lat_loopback_deliver_body
+note 9d52
+| Delivers a circuit message to the local node (a loop-back circuit):
+| gathers the segments of the descriptor at 0xac8 into the receive frame
+| at 0xad4 and completes the transmission (sub 0x92ee).
+eol 9d6c number of segments
+eol 9d7c words, rounded up
+
+# --------------------------------------------------------- slot data
+func 9dba lat_port_output_done
+note 9dba
+| Called when a port has finished sending the data of a slot (a5
+| argument list: 4(a5) = the port block).  Extends a credit to the remote
+| node (SB+0x46, +0x47), marks data to send, swaps the double receive
+| buffers (SB+0x26/0x2a) and hands the next buffer to the port.  If a
+| Data-B change was waiting (port +0x119 bit 7) the saved port settings
+| (SB+0x276-0x27d) are restored first.  A session that was closing (SB+0x4a
+| bit 7) ends when both credits are back.
+eol 9de0 port +0x119 bit 7: settings saved
+eol 9e1e SB+0x46: credits extended
+eol 9e26 SB+0x4a bit 7: session closing
+eol 9e2e SB+0x47: credits to return
+eol 9e5a port +0x124 bit 0: output pending
+eol 9e68 circuit event 11: data to send
+eol 9e80 swap the receive buffers
+eol 9e94 hand the buffer to the port
+eol 9ec0 counter 0xd4e
+
+label 9ed0 lat_slot_rx_attention
+note 9ed0
+| Slot table action for an Attention slot (a1 = the slot): bit 5 of the
+| flags byte (+4) flushes the output (sub 0xa54e).  Unless one is already
+| held (SB+0x1e bit 1), the attention data (from +5, count - 1 bytes) is
+| saved in a 255-byte buffer at SB+0x272 (length SB+0x270) and passed to
+| the port.
+func 9edc lat_slot_rx_attention_body
+eol 9f0a attention bit 5: abort output
+eol 9f16 SB+0x1e bit 1: attention held
+eol 9f28 SB+0x270: attention length
+eol 9f2c SB+0x272: attention buffer
+
+label 9f6c lat_slot_rx_data_b
+note 9f6c
+| Processes a received Data-B slot (a5 argument list: 4(a5) = the port
+| block, 8(a5) = the slot).  Flags byte at +4: bit 4 break (sub 0x13502),
+| bit 5 set port characteristics, bit 6 report them.  With bit 5 the
+| parameters from +9 (code, length, value) are applied through the table
+| at 0xa3f6 (1 parity and character size, 2 input speed, 3 output speed,
+| 4 and 5 modes) and the changed ones are put into effect; then the
+| port's settings are reported back (sub 0xa4f0).  Without parameters the
+| low nibble of the flags selects input flow control (5) or output flow
+| control (0xa) handling in SB+0x1d bits 0-1.
+func 9f78 lat_slot_rx_data_b_body
+eol 9f98 Data-B flags
+eol 9f9c bit 4: break
+eol 9fce bit 5: set port characteristics
+eol 9fda parameters after 4 flow chars
+eol 9fe4 parameter code (0 ends the list)
+eol 9fe8 codes 1-5
+eol 9ff2 entry size
+eol 9ffc entry for this code
+eol a000 entry bit 7: needs port +0x13 bit 1
+eol a00e parse routine
+eol a016 entry +1 bit 7: pass the session
+eol a032 parse and store the value
+eol a040 remember which ones changed
+eol a042 skip the value
+eol a06a apply routine for a changed one
+eol a082 report the settings back
+eol a092 bit 6: report only
+eol a0a0 0xa: output flow control
+eol a0aa 5: input flow control
+
+label a0ea lat_param_byte_value
+note a0ea
+| Data-B parameter parser for a byte value (a5 argument list: 4(a5) = the
+| target block, 8(a5) = the parameter, 12(a5) = the table entry).  Looks
+| the value up in the entry's value table (+0xc: count - 1, offset in the
+| target, then pairs of LAT value and setting) and merges the setting
+| into the target byte with the entry's mask (+2).  Carry set if the
+| value is not in the table.
+func a0f6 lat_param_byte_value_body
+eol a106 mask of bits kept
+eol a10a value table
+eol a10e the LAT value
+eol a126 keep the other bits
+label a13e lat_param_speed_value
+note a13e
+| Data-B parser for a speed (a 16-bit value in bits per second): looks up
+| the MC68681 baud rate code (set 2) in the value table and merges it,
+| shifted by the entry's shift (+3), into the clock select shadow.
+| Speeds of 300 and above clear bit 5 of the target +0xf, lower speeds
+| set it (except for a target of type 2).
+func a14a lat_param_speed_value_body
+eol a168 speed, little-endian
+eol a18a receiver or transmitter nibble
+eol a1a2 300 bits per second
+
+func a1c6 lat_apply_flow_control
+label a1d2 lat_apply_flow_control_body
+note a1c6
+| Copies the flow control mode SB+0x1d bits 0-1 of slot a6 into bits 2-3
+| of port +0x17b and selects the port's input handler (+0x34e) for it.
+eol a1fa input handler 0x10708
+eol a210 input handler 0x1075a
+eol a21a input handler 0x107d4 (normal)
+
+func a224 lat_queue_data_b
+label a230 lat_queue_data_b_body
+note a224
+| Builds the Data-B slot that reports the characteristics of port a4 to
+| the remote node (a5 argument list: 4(a5) = port, 8(a5) = slot block,
+| optional 12(a5) = a parameter 6 value).  The slot goes into the buffer
+| at port +0x15a: header, flags (bit 6 report, bit 5 set, bit 4,
+| bits 1/3 flow control), the four flow control characters (port
+| +0x17c-0x17f) and the parameters 1 (parity and size), 2 and 3 (input
+| and output speed), 4, 5 and optionally 6, ended by 0.  Marks the slot
+| for sending (SB+0x1d bit 3 or 4) and raises circuit event 11.
+eol a246 slot block not on a circuit yet
+eol a250 SB+0x1c bit 1: port session
+eol a258 send later (SB+0x1d bit 2)
+eol a28c VC+0x3f bit 0: data to send
+eol a292 circuit event 11
+eol a2c6 type 0xa0: Data-B
+eol a30e flow control characters
+eol a326 parameter 1, length 1
+eol a33a parity code table
+eol a352 parameter 2: input speed
+eol a360 parameter 3: output speed
+eol a36e parameter 4, length 1
+eol a384 parameter 5, length 1
+eol a3ac parameter 6, length 2
+eol a3ba end of the parameters
+func a3be lat_flow_flag_bit
+note a3be
+| Sets in d1 the Data-B flag bit for the flow control setting bit d2 (6
+| or 7) of port +0xf: bit d2*2-11 if the setting is off, d2*2-12 if on.
+func a3d6 lat_speed_to_value
+note a3d6
+| Stores at a1 (little-endian) the speed in bits per second for the
+| baud rate code in port +0xe shifted right by d3 (the table at 0xa4b6).
+data a3f6 a4d0 byte
+label a3f6 lat_data_b_params
+note a3f6
+| Data-B parameter table: a count (5) and the entry size (0x10), then one
+| entry per parameter code: +0 code (bit 7: requires port +0x13 bit 1),
+| +1 bit in the change mask (bit 7: target is the session), +2 mask of
+| bits kept, +3 shift, +4 parse routine, +8 apply routine, +0xc value
+| table.
+data a3f8 a448 struct:b,b,b,b,c,l,p
+label a3f8 lat_data_b_entries
+label a448 lat_parity_values
+note a448
+| Value table for parameter 1 (count - 1, offset 0xf in the port block,
+| then pairs of LAT value and setting for bits 2-4).
+data a468 a4a0 word
+label a468 lat_speed_values
+note a468
+| Speed table for parameters 2 and 3 (count - 1, offset 0xe in the port
+| block, then pairs of speed in bits per second and MC68681 baud rate
+| code of set 2).
+label a4a0 lat_param4_values
+label a4a8 lat_param5_values
+label a4b2 lat_parity_codes
+label a4b6 lat_speed_by_code
+note a4b6
+| Speed in bits per second for each MC68681 baud rate code of set 2
+| (0-0xc): 75, 110, 134, 150, 300, 600, 1200, 2000, 2400, 4800, 1800,
+| 9600, 19200.
+data a4b6 a4d0 word
+
+func a4d0 lat_report_port_settings
+note a4d0
+| Calls lat_queue_data_b (0xa224) for the port a4 and the slot block a5.
+func a4f0 lat_report_settings_all
+label a4fc lat_report_settings_all_body
+note a4f0
+| Reports the settings of port 4(a5) on one session (8(a5), with a
+| parameter 6 value in 12(a5), and SB+0x1d bit 5 set) or on all the
+| port's sessions (the slot blocks at port +0xd2).
+
+func a54e lat_slot_flush
+label a55a lat_slot_flush_body
+note a54e
+| Abandons the received data held by slot a5 (both receive buffers),
+| returning their credits, and clears the port's pending input; marks
+| data to send so the credits go out.
+
+func a620 lat_vc_event
+note a620
+| Raises the circuit event d0 for circuit a6: records it in VC+0x1d and
+| runs the circuit state table at 0x3d74 for the state in VC+0x1a (sub
+| 0xa654); a non-zero new state goes into VC+0x1b.  Events: 1/2 timer,
+| 3/4 failure, 5 Start received, 6 Stop received, 7 Run received, 8-10
+| errors, 11 data to send.
+eol a628 circuit state table
+func a63a lat_slot_event
+note a63a
+| Raises the slot event d0 for slot block a5: records it in SB+0x42 and
+| runs the slot state table at 0x3d90 for the state in SB+0x40; a new
+| state goes into SB+0x41.  Events: 1 start, 2 Start received, 3 Stop
+| received, 4 Reject received, 5 Attention received, 8 message sent,
+| 9 stop.
+eol a642 slot state table
+func a654 lat_run_state_table
+note a654
+| Runs a state table entry: a0 = the state (2, 4, 6, ...), d0 = the event
+| (1, 2, ...), 4(sp) = the table.  The table holds a row pointer per
+| state; a row holds a long per event: the new state in the high byte and
+| the action routine in the low 24 bits (either may be 0).  Calls the
+| action, then returns d0 = the new state with the Z flag set if it is 0.
+eol a660 the row entry for the event
+eol a668 action routine address
+eol a674 call the action
+eol a678 new state in d0's low byte
+entry a67e
+label a67e lat_vc_stop_unknown
+note a67e
+| Circuit table action: gives every session the reason class 8, takes the
+| remote circuit id from VC+0x18 and sends a Stop.
+func a690 lat_set_slot_reasons
+note a690
+| Gives every slot block of circuit a6 the reason class d0 (SB+0x48, 4
+| less when SB+0x4a bit 0 is clear) and message code d1 (SB+0x49).
+
+label a6b6 lat_vc_failed
+note a6b6
+| Circuit table action for a failure (events 3 and 4): every session gets
+| reason class 7; the stop reason is 6 (retransmission limit) or 5 for a
+| slave circuit; the node's state is set to 3 (unreachable) and the
+| change noted (0xb4a bit 1, sub 0x6fc8); then the circuit sends a Stop
+| or, if it never got a remote circuit id, is ended.
+eol a6c2 stop reason 6
+eol a6d0 stop reason 5 for a slave
+eol a6e8 node +0x19 state 1 or 6: reachable
+eol a6f8 one reachable node fewer
+eol a6fe node state 3: unreachable
+
+func a726 lat_slot_deliver
+note a726
+| Calls sub 0x12f74 (slot block a5): delivers received slot data to the
+| port.
+label a742 lat_param_apply_port
+note a742
+| Data-B apply routine: puts the port settings of a4 into effect (sub
+| 0x104ee).
+func a75e lat_transmit
+note a75e
+| Passes the transmit descriptor a3 to the Ethernet driver (sub 0xe512).
+func a77a lat_port_output_done_call
+note a77a
+| Calls lat_port_output_done (0x9dba) for the port a4.
+
+func a796 lat_parse_command
+note a796
+| Parses a received LAT Command message a3 that asks for access to a
+| service of this server (called from the Command type handlers at
+| 0x7574 and 0x7602, which the tracer does not reach yet).  Allocates a
+| 0x82-byte connection request a2 and fills it: request id (+0x16 of the
+| frame) at +0x80, subject node name at +0x11, subject port name at
+| +0x22, subject description (allocated, pointer at +0x7c), object
+| service name at +0x6b and object port name at +0x5a (each name at
+| most 16 characters).  The entry id (+0x18) must be 0.  Learns the
+| subject node (lat_learn_node) and asks sub 0x7eb2 whether the request
+| can be granted.  Returns d1 = 0 (and the port's session at +0x52) or a
+| LAT reason: 5 insufficient resources, 0x11 session cannot be started,
+| 0x13 illegal request parameters; on an error the request is released.
+eol a7a8 reason 5: insufficient resources
+eol a7be request id (0 is invalid)
+eol a7c6 entry id must be 0
+eol a7cc skip the command type and modifier
+eol a7d2 skip object node name, group codes
+eol a7da subject node name
+eol a7e2 subject port name
+eol a7ec subject description
+eol a810 object service name
+eol a818 object port name
+eol a820 find or create the node block
+eol a836 can the request be granted?
+eol a848 command type 2 may be queued?
+eol a860 reason 0x13: illegal parameters
+func a86c lat_copy_name16
+note a86c
+| Copies the counted name at a1 to a0 (advancing both) if it is at most
+| 16 characters; otherwise it returns from the caller with reason 0x13.
+label a87a lat_copy_counted_a1
+
+func a882 lat_port_can_accept
+note a882
+| Asks the port a4 whether it can take a session (sub 0xe084, then sub
+| 0xe214).  Returns the carry set if not; d0 = 1 if both agree.
+
+func a8c0 lat_release_request
+label a8cc lat_release_request_body
+note a8c0
+| Releases the connection request a0 (and the block at +0x7c) back to
+| its memory pool: 0x30b00 if +0x46 bit 0 is set, else 0x3b700.
+label a8f8 lat_pool_free
+
+func a918 lat_node_session_up
+note a918
+| Counts a session up (a918, d2 = 1) or down (a920, d2 = -1) for the
+| service named by the connection request at SB+0x18 when it is a local
+| service, and recomputes the service ratings (lat_announce_services).
+func a920 lat_node_session_down
+
+func a976 lat_session_switch
+label a982 lat_session_switch_body
+note a976
+| Starts a session for port 4(a5) with the connection request 8(a5);
+| 12(a5) = the port that owns the session if it is not the same port
+| (sub 0x11c2c is called first).
+func a9a0 lat_copy_service_name
+note a9a0
+| Copies the service name of the connection request a0 (+0, or the node
+| name at +0x11 if the service name is empty) to port +0x180.
+
+func a9c8 lat_connect
+label a9d4 lat_connect_body
+note a9c8
+| Opens a LAT session for the port a4 with the connection request a0
+| (service name at +0, node name at +0x11, session flags +0x48).  Finds
+| or allocates the slot block (0x27e bytes, the port's session table at
+| +0xd2), assigns the slot id ((port - 1) * 8 + session), resolves the
+| service to a node (sub 0xb092/0xd0fe/0xd11e), finds or creates a
+| circuit to the node (sub 0xbba4) and raises slot event 1.  On an error
+| the code in d0 (-2 to -0x16) selects the message in the table at
+| 0xd1a8 and the request is released.
+eol a9e2 keep only flags 3-5
+eol a9e8 0x8d3: LAT disabled?
+eol a9f6 port +0xca: sessions in use
+eol aa24 slot block: 0x27e bytes
+eol aa46 SB+0x26: first receive buffer
+eol aa52 SB+0x2a: second receive buffer
+eol aa5a 0xfe-byte transmit buffer
+eol aa6a port +0xd6: session table
+eol aaa8 SB+0x18: connection request
+eol aac2 SB+0x32: session flags
+eol aad4 SB+0x43: our slot id
+eol aae4 lat_slot_table
+eol ab06 port +0x180: service name
+eol ab14 SB+0x62: requested port name
+eol abb2 SB+0x4a
+eol abcc look up the service
+eol ac0a message 016: failover
+eol ac38 find the node (sub 0xb092)
+eol ac8a port number 9 (none)?
+eol ac92 node +0x5a: ports allowed
+eol aca2 node +0x52: protocol version 5.1+
+eol acbe node +0x19 state 1, 2 or 6
+eol acde node state 5
+eol ad0a get a node counter block
+eol ad28 0xd58: shared counter block
+eol ad30 node +0x3c: circuit
+eol ad36 16 circuits in use?
+eol ad48 create a circuit
+eol ad52 circuit stopping
+entry ad64
+eol ad64 unreachable
+eol ad78 SB+0x14: node
+eol ad80 node +0x51: sessions
+eol ad90 session state 0x40
+eol adb0 SB+0x41 state 2
+eol adb8 slot event 1: start
+func adc2 lat_alloc_collect_buffer
+note adc2
+| Allocates the input collection buffer SB+0x34 (length from the
+| connection request +0x4c, plus 5) for slot block a6 and clears the
+| counts SB+0x38 and SB+0x3c.  Carry set on failure.
+eol ae02 error code -> message table
+eol ae26 bugcheck 0x224: unknown error code
+eol ae9a message 013: continuing attempts
+func aed2 lat_print_message
+note aed2
+| Prints the message a0 to the port a3 with the parameter block at 0xcd4
+| (sub 0x1bdd8).
+
+func aff4 lat_session_password
+label b000 lat_session_password_body
+note aff4
+| Puts the session of port a4 into password prompting: state 7 at port
+| +0x14b and prints the "Password> " prompt (13 characters at 0x1f56e).
+eol b02e port +0x14b: input state 7
+eol b054 13 characters
+eol b058 "\n\rPassword> "
+
+func b082 lat_find_node_by_name
+label b08e lat_find_node_by_name_body
+note b082
+| Finds a remote node by name: b082 with a0 = the counted name, b092
+| with a0 = the connection request (name at +0x11).  Searches the node
+| list at 0x928.  Returns d0 = 0 and a2 = the node block, or d0 = -0x13.
+func b092 lat_find_request_node
+label b09e lat_find_request_node_body
+eol b0c4 -0x13: node unknown
+
+func b0c8 lat_learn_node
+note b0c8
+| Finds or creates the node block of the subject node of the received
+| Command message a3 (a2 = the connection request; its node name at
+| +0x11).  A new node block gets: name (the subject node name, at most
+| 16 characters), state 5, flags 1, the source address (+6 of the frame),
+| protocol version and ECO (+0x12, +0x13), the frame size (+0x14,
+| little-endian) at +0x54, a copy of the subject description, and the
+| allowed-ports mask (+0x5a) from the subject group codes matched against
+| each port's groups (+0x9a).  Gives the node a counter block (0x38
+| bytes, or the shared one at 0xd58).  Carry set on failure.
+label b0d4 lat_learn_node_body
+eol b11e at most 16 characters
+eol b132 node block: 0x68 bytes
+eol b152 node +0x19 state 5
+eol b1b2 port +0x9a: group codes
+eol b1da no common group: port not allowed
+eol b1e2 common group: port allowed
+eol b1ea link the node (sub 0xd0da)
+func b204 lat_copy_bytes
+note b204
+| Copies d1 + 1 bytes from a6 to a1.
+
+func b20c lat_select_service
+label b218 lat_select_service_body
+note b20c
+| Chooses the node for a connection to a service (a5 argument list:
+| 4(a5) = the service, 8(a5) = the port).  With a preferred node (+0x1a)
+| it checks that one; then it scans the nodes that offer the service
+| (+0x22 list, four per entry) for the highest rating, favoring a node
+| that already has a circuit (rating + 1/16).  Results in 0xd90-0xd9c;
+| returns a2 = the node and a3 = its service entry.
+eol b238 error -7: no node offers it
+eol b2c8 bugcheck 0x228: service has no nodes
+eol b2fa node +0x5d bit 0: ratings elsewhere
+eol b314 rating + 1/16 with a circuit
+func b370 lat_node_usable
+note b370
+| Checks that node a2 can be used by port a4: the port is in the node's
+| allowed ports, the node is reachable (state 1, 2 or 6), and a session
+| that needs protocol 5.1 features gets a node of version 5.1 or later.
+| Carry set if not (0xd9a = -5 or -0x16).
+
+func b3f0 lat_session_failover
+note b3f0
+| After a session failure (SB+0x48 = 3 or 7) with a service name in the
+| connection request, checks whether the service is offered elsewhere
+| and, if so, starts a 2-tick timer that reconnects (0xb4b8) and marks
+| the session (SB+0x4a bit 5); carry set if failing over.
+eol b47c 2 ticks
+label b4b8 lat_failover_timer
+func b4c4 lat_failover_timer_body
+note b4b8
+| Timer routine of the failover: reconnects the session (lat_connect).
+
+func b4d6 lat_port_owner_notify
+label b4e2 lat_port_owner_notify_body
+note b4d6
+| If port a4 is shared (+0x12f bit 0), finds the port whose session
+| (+0x130) belongs to it and calls sub 0x1afd4 for it.
+
+func b51a lat_rx_start_slot
+label b526 lat_rx_start_slot_body
+note b51a
+| Handles a Start slot that a host sent to this server (a1 = the slot,
+| a6 = the circuit): first offers it to a queued request (sub 0xba5e).
+| Otherwise parses the slot (+4 service class, +5 minimum attention slot
+| size, +6 minimum data slot size, +7 service name, source name,
+| parameters: 4 port name, 7 password, 1 flags), finds the local service
+| (0x930) and checks it (enabled, password), picks the named port or the
+| next free port the service offers (round robin from +0x35), and opens
+| the session (sub 0xb8e4, slot event 2).  A failure queues a Reject
+| slot with the reason: 6 in use, 7 no such service, 8 disabled, 9 not
+| offered by the port, 0xa port unknown, 0xb invalid password.
+eol b546 reject 7: no such service
+eol b54c upper case the name
+eol b56c local node?
+eol b594 service +0x2b bit 1: accepting
+eol b59c reject 8: service disabled
+eol b5be service +0x2b bit 3: password
+eol b5d0 parameter 7: password
+eol b5dc reject 0xb: invalid password
+eol b5fc compare ignoring case
+eol b60c parameter 4: port name
+eol b668 service +0x2c: ports offered
+eol b670 port +0x48 bit 0: accepts remote
+eol b69a service +0x2c: ports offered
+eol b6a0 service +0x35: next port to try
+eol b6fe reject 6: service in use
+eol b782 0x5a-byte connection request
+eol b7a4 parameter 1: flags?
+eol b7f0 slot event 2: Start received
+eol b7fa reject 7: no such service
+eol b7fe reject 0xa: port name unknown
+eol b802 reject 9: not offered by port
+eol b806 reject 6: service in use
+eol b810 at most 8 rejects queued
+eol b846 slot header of the Reject
+eol b854 type 0xc0: Reject, with reason
+eol b862 circuit event 11: data to send
+func b86a lat_port_has_request
+note b86a
+| Returns the carry set if a queued access request is waiting for port
+| a4 or service a2 (the list at 0xab8), unless 0xdae says the request
+| was just answered.
+func b8a0 lat_upcase_counted
+label b8ac lat_upcase_counted_body
+note b8a0
+| Converts the counted string at a5 to upper case in place.
+func b8cc lat_trimmed_length
+note b8cc
+| Returns d0 = the length of the counted string a0 without trailing
+| spaces, and a0 = its first character.
+func b8e4 lat_open_remote_session
+label b8f0 lat_open_remote_session_body
+note b8e4
+| Opens the session of a Start slot from a host on port a4: takes the
+| port's first slot block (bugcheck 0x251 if it is in use), records the
+| credits, fills the connection request a3 (service name, port name),
+| links the slot id ((port - 1) * 8 + 1) in 0x9b4, copies the service
+| name and the port name parameter (5), sets the session flags and
+| raises slot event 1; the port's name becomes "(Remote)".
+eol b91c bugcheck 0x251: slot block busy
+eol b99e port +0xc8/+0xc9: session 1
+eol b9ce parameter 5
+eol ba1c slot event 1
+eol ba22 "(Remote)"
+eol ba36 0xb18: remote sessions in use
+eol ba4a 0xb19: highest so far
+func ba5e lat_start_for_request
+note ba5e
+| Checks whether the Start slot a1 answers a queued access request of
+| this circuit's node: parameter 2 carries the request (or entry) id.
+| If a request in state 5 matches, it is freed; otherwise the request's
+| session takes the slot (slot event 1).  Carry set if the slot was
+| used.
+eol ba72 parameter 2: request id
+eol bab4 state 5
+
+label bb4a lat_vc_rx_start
+note bb4a
+| Circuit table action for a Start message (event 5) in states 8-14:
+| a Start for a circuit that has no sessions and is waiting (state 8)
+| from the same remote circuit is answered again; otherwise the circuit
+| is reset and set up afresh as a slave (code shared with 0xbbb0).
+func bb56 lat_vc_rx_start_body
+func bba4 lat_vc_create
+label bbb0 lat_vc_create_body
+note bba4
+| Creates a virtual circuit (a4 = the port for a circuit that we start
+| as master, or 0 for a slave circuit opened by the Start message a3).
+| Allocates the 0x50-byte block (list 0x920), finds or creates the node
+| block by name and address, takes the maximum message size (capped at
+| 1518, less 0x1a), allocates the transmit descriptor and frame, assigns
+| a circuit index 1-16 (table 0x974) and sends the Start (sub 0x8ef4).
+| A slave circuit takes the master's circuit id and keep-alive timer and
+| starts in state 8; a master circuit starts in state 2.
+eol bbb4 0x50-byte circuit block
+eol bbc2 lat_circuit_list
+eol bbde circuits in use
+eol bbe4 0xb28: circuits now, 0xb29: peak
+eol bc10 master node name in the Start
+eol bc32 same address?
+eol bc48 name from the address
+eol bc68 new node block: 0x68 bytes
+eol bc7a node +0x1a bit 7: temporary
+eol bc9e node state 5
+eol bca4 node +0x5a: all ports allowed
+eol bcb8 node address
+eol bcc4 node +0x52: protocol version
+eol bcca node +0x53: protocol ECO
+eol bcda 0xb2a: nodes now, 0xb2b: peak
+eol bcf4 remote circuit id
+eol bcfa maximum slots
+eol bd00 maximum message size, LE
+eol bd0c at most 1518 bytes
+eol bd1a less the headers
+eol bd30 node counter block: 0x38 bytes
+eol bd9a transmit descriptor
+eol bdb4 0x6e-byte frame
+eol bdc4 destination: the node
+eol bdd0 source: our station address
+eol bddc LAT protocol type
+eol bdea find a free circuit index
+eol be00 bugcheck 0x225: no circuit index
+eol be14 local circuit id
+eol be24 VC+0x3e bit 6: slave
+entry be38
+eol be38 unreachable
+eol be44 expected sequence 1
+eol be52 keep-alive timer
+eol be64 VC state 8
+eol be78 our maximum message size
+eol be8c VC state 2
+eol be92 send the Start
+func bc82 lat_clear_node_block
+note bc82
+| Clears the 0x68-byte node block a0 and returns it in a2.
+
+label be98 lat_slot_send_start
+note be98
+| Slot table action: builds the Start slot of slot block a5 on circuit
+| a6 in the port's output buffer: header, type 9 (Start), service
+| class 1, minimum attention and data slot sizes 250, the service name,
+| an empty source name, then parameters: 1 flags, 2 request id (if
+| any), 4 port name, 5 our port name, 6 the port's description, 7 the
+| password (when the node wants it), ended by 0.  Extends two credits,
+| links the slot block on the circuit (VC+0x44) and sets the slot state
+| (4, or 8 for a slave).
+func bea4 lat_slot_send_start_body
+eol bea4 SB+0x10: circuit
+eol bec0 destination slot id
+eol bec4 source slot id
+eol bef0 type 9 (Start); credits added later
+eol bef4 service class 1
+eol bef8 minimum attention slot size
+eol befc minimum data slot size
+eol bf04 service name
+eol bf08 source service name: none
+eol bf0a parameter 1, length 2: flags
+eol bf28 parameter 2: request id
+eol bf42 parameter 4: port name
+eol bf6a parameter 5: our port name
+eol bf78 parameter 6: port +0x6e
+eol bf9e parameter 7: password
+eol bfa8 end of the parameters
+eol bfaa slot byte count
+eol bfac SB+0x47: credits to return
+eol bfb2 SB+0x46: credits extended
+
+# ------------------------------------------------------------- strings
+data 1ead3 1eafc ascii
+label 1ead3 msg_013_continuing
+data 1eb1a 1eb46 ascii
+label 1eb1a msg_016_failover
+data 1eb46 1eb68 ascii
+label 1eb46 msg_017_queue_position
+data 1eb68 1eb95 ascii
+label 1eb68 msg_017_queue_position_node
+data 1eb95 1ebb8 ascii
+label 1eb95 msg_018_queue_canceled
+data 1ed20 1ed46 ascii
+label 1ed20 msg_210_timeout
+data 1f520 1f557 ascii
+label 1f520 msg_772_no_response
+data 1f557 1f562 ascii
+label 1f557 str_local_prefix
+data 1f56e 1f57b ascii
+label 1f56e str_password_prompt
+data 1f5b2 1f5bb ascii
+label 1f5b2 str_remote_counted

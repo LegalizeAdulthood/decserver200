@@ -1,0 +1,225 @@
+% sdk.tex - chapter: programs for the DECserver 200
+
+\chapter{Writing Programs for the DECserver 200}
+\label{ch:sdk}
+
+A DECserver~200 can run programs of our own, written in C and loaded over the Ethernet by its
+boot ROM in place of PR0801ENG.SYS.  The project's \code{src/sdk/} holds the starting materials:
+hardware definitions, startup code, a linker script, a small board support library, and an
+example.  They are built from what the disassembly and the drawings show; none of it has yet
+been run on a DECserver~200.
+
+\section{Why it is practical}
+
+The boot ROM loads whatever the load host sends, checking only that the addresses are even and
+at least \code{0x400}.  GCC targets the 68000 well, and its support library (32-bit
+multiplication and division) is built for it.  The hardware is simple and is now documented.
+And \code{mksys} (\code{src/tools/mksys.c}) makes the image header of PR0801ENG.SYS: given PR0801ENG.SYS's own
+contents it reproduces the file byte for byte, so a load host that serves PR0801ENG.SYS serves
+our images the same way.
+
+\section{What a program must do}
+
+The boot ROM starts a program at its transfer address in supervisor mode, at interrupt level~0,
+on the ROM's stack, with the ROM's interrupt handlers still installed and running.  The startup
+code, \code{crt0.S}, therefore:
+
+\begin{enumerate}
+\item runs at \code{0x1600} with the header at \code{0x1400}, above the ROM's variables, which
+  its interrupt handlers keep updating;
+\item masks interrupts and takes over every vector at once, giving each a stub that reports the
+  exception, and real handlers to the timers and the modem interrupts;
+\item keeps the DRAM refreshed: the DUART0 timer interrupts at level~6 about every 3.8~ms, and
+  the handler reads 256 consecutive words;
+\item disables the watchdog's reset (config latch bit~2) and keeps the watchdog timer's output
+  inactive;
+\item keeps RAM at address 0 (DUART3 \sig{OP2} stays set);
+\item makes the DUARTs' interrupt request pins plain outputs, so that the serial ports are
+  polled;
+\item keeps its stack below \code{0x3b000}, leaving the ROM's parameter block and buffers at the
+  top of RAM intact, so that the ROM can still restart, dump and load.
+\end{enumerate}
+
+\begin{caution}
+The board has no refresh hardware: the DRAM is refreshed only by the level~6 timer interrupt.
+A program must never keep interrupt level~6 masked for more than a millisecond or two, or the
+contents of memory, the program included, decay.
+\end{caution}
+
+\section{The library}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{lL}
+\toprule
+File & Contents \\
+\midrule
+\code{include/ds200/hw.h} & the addresses, registers and bits of the hardware \\
+\code{include/ds200/param.h} & the ROM's parameter block and the NVRAM layout \\
+\code{include/ds200/ds200.h} & the library's interface \\
+\code{crt0.S} & startup, the refresh and tick handlers, exception stubs \\
+\code{ds200.ld} & the linker script \\
+\code{board.c} & set-up, the config latch, LEDs, interrupt level, time, NVRAM, restart \\
+\code{console.c} & polled serial ports, console output and \code{ds200\_printf()} \\
+\code{ethernet.c} & Ethernet through the LANCE, polled \\
+\code{memory.c} & \code{memcpy()}, \code{memmove()}, \code{memset()}, \code{memcmp()} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A minimal program:
+
+\begin{lstlisting}
+#include "ds200/ds200.h"
+
+int
+main(void)
+{
+  ds200_printf("Hello from the DECserver 200!\r\n");
+
+  while (!ds200_kbhit())
+    ;
+  return(0);
+}
+\end{lstlisting}
+
+When \code{main()} returns, the unit restarts through the boot ROM and loads again.
+\code{make} builds the example \code{src/examples/hello} into \code{build/HELLO.SYS}, and
+\code{src/examples/netmon}, the example of the next section, into \code{build/NETMON.SYS}.
+
+There is no C library beyond the board support library; GCC's own headers (\code{stddef.h},
+\code{stdarg.h}, \code{stdint.h}) can be used, and the library supplies the four memory
+functions that GCC may call even in freestanding code.
+
+\section{Ethernet}
+
+\code{ethernet.c} drives the LANCE, without its interrupt.  Frames are passed whole, from the
+destination address to the end of the data (14 to 1514 bytes); the LANCE adds the FCS when it
+sends and checks it when it receives.
+
+\begin{center}
+\begin{tabularx}{\linewidth}{lL}
+\toprule
+Function & Use \\
+\midrule
+\code{ds200\_eth\_init()} & starts the Ethernet, with the PROM's station address or another; promiscuous or all-multicast reception \\
+\code{ds200\_eth\_stop()}, \code{\_set\_mode()} & stops the LANCE; changes the reception flags \\
+\code{ds200\_eth\_add\_multicast()}, \code{\_remove\_multicast()} & up to 16 multicast addresses to receive \\
+\code{ds200\_eth\_send()} & queues a frame to send \\
+\code{ds200\_eth\_peek()}, \code{\_release()} & the next received frame, in its buffer; gives the buffer back \\
+\code{ds200\_eth\_receive()} & copies the next received frame \\
+\code{ds200\_eth\_poll()} & handles the LANCE's events; is a frame waiting? \\
+\code{ds200\_eth\_header()}, \code{\_type()} & builds a header; a frame's type \\
+\code{ds200\_eth\_statistics()} & the counters, much as DEC's software keeps them \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The design follows what the disassembly shows of DEC's own drivers.  CSR3 is \code{BSWP}, so
+frame data is in memory in network order while the init block and the descriptors are 16-bit
+words, and the station address goes into the init block with each pair of bytes swapped.  Each
+of the sixteen receive descriptors owns a buffer of 1520 bytes, so a frame never spans buffers;
+frames wait in the ring until they are read, and those that arrive while it is full are lost and
+counted.  A frame to send is copied into the buffer of the next of four transmit descriptors and
+padded to 60 bytes, as the system image does, since the LANCE does not pad.  Every call first
+reads CSR0, counts and clears its events and collects the finished transmissions; after a memory
+error, or when the LANCE has turned off its transmitter or receiver (an underflow or a buffer
+error), it is initialized again.  Multicast reception uses the LANCE's 64-bit logical address
+filter, a bit chosen by the top six bits of the CRC of the address; since other addresses can
+share those bits, received multicast frames are checked again against the list.
+
+\begin{caution}
+Changing the reception flags or the multicast list initializes the LANCE again with empty rings,
+as the error recoveries do: frames waiting to be read or sent are lost, and a frame returned by
+\code{ds200\_eth\_peek()} must not be used afterwards.
+\end{caution}
+
+The example \code{netmon} shows every frame received on the console (number, source,
+destination, type, length) and has keys to turn promiscuous and all-multicast reception and the
+LAT multicast address on and off, to show the counters, and to send a MOP REQUEST PROGRAM, to
+which load hosts that have the file answer with an ASSISTANCE VOLUNTEER.  In the simulator, with
+\code{--network-noise}, it has received broadcasts, LAT and MOP multicasts and, in promiscuous
+mode, frames to other stations, and the built-in load host's VOLUNTEER; it has not yet been run
+on a unit.
+
+\section{The toolchain}
+
+Programs are built with a GCC cross toolchain for the Motorola 68000: GCC and GNU binutils for
+the \code{m68k-elf} target (\code{m68k-elf-gcc} and its companions; the Makefiles' variable
+\code{CROSS} gives their prefix).  The same toolchain assembles the firmware sources.  Such a
+toolchain is readily available, and how to obtain, build or install it is outside the scope of
+this report.
+
+\section{Starting a program of your own}
+
+The directory \code{src/examples/template} is meant to be copied out of the project and used as
+the base of a new program.  It holds \code{main.c}, a copy of the example above, a
+\code{README.md}, and a \code{Makefile} that links the program with the board support library
+and makes its load image with \code{mksys}.  Two variables in the \code{Makefile} are set for
+each program: \code{NAME}, the image's name (the program is built as \code{NAME.SYS}), and
+\code{SOURCES}, its C files.  A third, \code{DS200}, says where the SDK is.  \code{make install}
+installs one, by default in \code{/usr/local/ds200sim}: the headers, the library with its
+startup code and linker script, \code{mksys}, the examples, and the firmware and example images.
+The template's copy there is set to use it, so a copy of that builds programs without the
+project tree.  \code{DS200} may instead be the project tree, from whose \code{src/sdk} the
+template compiles the library into its own \code{build} directory.  \code{make run}
+runs the program in the simulator of Chapter~\ref{ch:simulator}, with its built-in load host.
+
+\section{Running a program in the simulator}
+
+In the simulator a program is loaded and started exactly as on a unit: the boot ROM runs its self
+tests and loads the program from the simulator's built-in MOP load host, which serves the file
+given with \code{--load}.  From a directory made from the template, \code{make run} builds the
+program and runs it with the program's console, port~1, on the terminal; the simulated NVRAM is
+kept in \code{build/ds200.nvram}, and further simulator options are given in \code{SIMFLAGS}, for
+example \code{make run SIMFLAGS=--realtime}.
+
+The program starts about 14 simulated seconds after power-up, at about cycle 141,000,000; the
+first run with a new NVRAM file takes about a minute, while the ROM writes the factory defaults.
+Unpaced, the simulator runs 20 to 30 times faster than real time, which the program cannot
+detect; \code{--realtime} keeps it to the wall clock.  When the program returns from
+\code{main()} or calls \code{ds200\_restart()}, the ROM tests and loads it again, from the file
+as it was when the simulator started.
+
+\begin{note}
+An unexpected exception prints ``\code{Exception: vector 0x3, PC 0x1a2c, SR 0x2700}'' (for
+example) on the console and halts the program.  The linker's map, \code{build/program.map},
+shows which function holds the PC; \code{SIMFLAGS="--trace trace.txt --trace-from 140000000"}
+traces every instruction from just before the program starts, and \code{--dump ADDR:LENGTH}
+shows memory when the simulator stops.
+\end{note}
+
+\section{Loading a program}
+
+The unit asks the load host for the file named by its ``software'' server parameter (NVRAM server
+byte \code{0x4e}, PR0801ENG by default, up to nine characters).  The load host adds \code{.SYS}
+and looks for that file; a Linux or BSD \code{mopd} looks in its MOP file directory
+(\code{/tftpboot/mop} in most builds), and some builds want the name in lower case.
+
+The usual way to load a program is to change the parameter.  Boot the unit with the DECserver
+software and, at its \code{Local>} prompt:
+
+\begin{lstlisting}
+Local> SET PRIVILEGED
+Password>                        (SYSTEM unless it has been changed)
+Local> DEFINE SERVER SOFTWARE NETMON
+Local> INITIALIZE SERVER
+\end{lstlisting}
+
+\code{DEFINE} writes the name into NVRAM, and \code{INITIALIZE SERVER} restarts the unit, whose
+boot ROM then asks for NETMON; install the program on the load host as \code{NETMON.SYS}.  The
+parameter stays set across power cycles, so every later restart loads the program again.  The
+other way is to install the program under the default name, \code{PR0801ENG.SYS}, after moving the
+real one aside; that needs nothing on the unit, but every DECserver~200 that loads from that host
+gets the program.
+
+\begin{caution}
+A program cannot change the parameter back.  To return to the DECserver software, install a copy
+of the real \code{PR0801ENG.SYS} on the load host under the program's name, let the unit load it,
+and \code{DEFINE SERVER SOFTWARE PR0801ENG} and \code{INITIALIZE SERVER} again; or hold the reset
+switch while turning the unit on, which restores all of the NVRAM factory defaults and loses the
+unit's other settings.
+\end{caution}
+
+A program can start a new load at any time with \code{ds200\_restart()}.  The simulator's built-in
+load host serves its \code{--load} file whatever name is asked for, so the parameter matters only
+with a real load host.

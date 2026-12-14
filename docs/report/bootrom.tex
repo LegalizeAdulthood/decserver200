@@ -1,0 +1,198 @@
+% bootrom.tex - chapter: the boot ROM
+
+\chapter{The Boot ROM}
+\label{ch:bootrom}
+
+The boot ROM is two 16~KB EPROMs, 273E5 (even bytes) and 272E5 (odd bytes), seen by the 68000 as
+one 32~KB ROM at \code{0x180000}.  It serves the DECserver~200 and the DECrouter~200 alike.  Its
+version, in the banner and in MOP SYSTEM~ID, is ``BL18'': base level~18 in DEC's version
+notation.  The last long word, \code{0x28bf0d62}, is a CRC-32 of the rest of the ROM, checked by
+self test~11.
+
+\section{Layout}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{lL}
+\toprule
+Address & Contents \\
+\midrule
+\code{0x180000--0x180023} & the reset vectors (stack \code{0x400}, entry \code{0x180064}) and early fault vectors \\
+\code{0x180024--0x18011b} & fault traps, the reset entry, the power-up path \\
+\code{0x18011c--0x1803f1} & the restart path, the self-test dispatcher, failure logging \\
+\code{0x1803f2--0x1830f5} & the self tests and their helpers \\
+\code{0x1830f6--0x18352f} & the RAM march test, the test interrupt handlers, the bus error handler \\
+\code{0x183530--0x183935} & self-test data, the test table, the NVRAM area table, factory defaults \\
+\code{0x183936--0x185731} & the boot program: start-up, MOP load and dump, bugcheck, heap and queues \\
+\code{0x185732--0x1861bb} & serial interrupt handlers, the console driver and formatter \\
+\code{0x1861bc--0x186985} & the LANCE driver \\
+\code{0x186986--0x187745} & the console debugger \\
+\code{0x187746--0x187e0f} & debugger formats and the console messages \\
+\code{0x187e10--0x187fff} & unused (\code{0xff}), and the CRC \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Much of the ROM is written in assembly language without a stack: the self tests run before RAM
+is known to be good, so they return through an address in register \code{a5}, and their helpers
+through \code{a6}.  The rest of the ROM is compiled code that passes arguments in an argument
+list addressed by \code{a5}, in the manner of the VAX \code{CALLS} instruction: \code{(a5)} is
+the number of arguments, \code{4(a5)} the first.
+
+\section{Power-up}
+
+At reset the processor fetches its stack pointer and entry point from the ROM, which the
+hardware also maps at address~0.  The entry runs self test~01 (the processor's registers) and
+then the power-up path, which:
+
+\begin{itemize}
+\item notes in \code{d7} whether manufacturing mode is selected (DUART2 \sig{IP4} low): the tests
+  then loop forever and warnings become fatal;
+\item lights the self-test LED and samples the reset switch (DUART0 \sig{IP4}) for about half a
+  second; if it is held down, the NVRAM is reset to the factory parameters;
+\item runs the self-test dispatcher.
+\end{itemize}
+
+A restart, after a dump, a MOP BOOT message, a watchdog bus error or a request from the system
+image, enters at \code{0x18011c} instead, which first resets the serial channels and stops the
+LANCE.
+
+\section{The self tests}
+
+The dispatcher walks the table at \code{0x18370a}.  Each entry is a routine address with the test
+number in its high byte; bit~7 of that byte marks a test that runs without a stack, and bit~6 one
+that runs from the copy of the ROM that test~10 makes in RAM.  A test returns 0 if it passes, or
+a failure code with details in \code{d1} and \code{d2}.  A fatal failure writes the test number,
+the code and the details to the NVRAM error log, turns the LED off and halts.  Some failures (a
+serial port, the external Ethernet loopback, the modem signals) are fatal only in manufacturing
+mode; otherwise they are recorded as bits in \code{d6} and reported as messages later.
+
+\begin{center}
+\small
+\begin{longtable}{lp{0.78\linewidth}}
+\toprule
+No. & Test \\
+\midrule
+\endhead
+01 & processor registers (\code{0x55555555} and \code{0xaaaaaaaa} through every register) \\
+02 & RAM at address 0: sets DUART3 \sig{OP2} and checks that address 0 is no longer the ROM \\
+03 & RAM: data lines, \code{0x5555} and \code{0xaaaa} fills with a retention delay, address lines, then parity \\
+04 & RAM march test (manufacturing mode only) \\
+05 & no spurious interrupts \\
+06 & DUART0 timer interrupt: none, too early, or the wrong count \\
+07 & LANCE registers \\
+08 & the watchdog and board reset: the flip-flop on DUART0 \sig{IP6}, and (first pass after power-up) the reset, the bus error and the resumption through location~4 \\
+09 & DUART1 timer interrupt \\
+10 & copy the ROM to RAM (tests 21 and up run from the copy) \\
+11 & ROM CRC-32 \\
+12 & Ethernet address PROM: checksum and test pattern \\
+13 & RAM parity detection, with forced bad parity in each byte \\
+14 & EEPROM write protection and writing, on a cell incremented at each power-up \\
+15 & restore the factory parameters, when the reset switch was held or the NVRAM is new \\
+16 & NVRAM block checksums (builds the bad-block mask) \\
+17 & modem signals (RS-232 builds): each DTR and DSRS bit loops back with its change interrupts \\
+18 & RTS/CTS loopback (power-up only) \\
+21 & LANCE internal loopback \\
+22 & LANCE address filter: a frame to another address must not be received \\
+23 & LANCE forced collisions \\
+24, 25 & LANCE promiscuous mode, with CRC appended by the processor or by the LANCE \\
+26 & LANCE CRC error detection \\
+27 & LANCE byte swap \\
+28 & LANCE multicast filter: 64 addresses against two filter patterns \\
+29 & Ethernet external loopback through the transceiver; also notes a missing heartbeat \\
+30--34 & serial ports in local loopback: character formats, break, framing, overrun, baud rates \\
+38 & system exerciser: the LANCE, all eight ports and the timer at once \\
+\bottomrule
+\end{longtable}
+\end{center}
+
+The source notes give each test's failure codes.  The test numbers are hexadecimal values that
+read as decimal numbers.
+
+\section{The parameter block}
+
+The ROM keeps a 256-byte block \code{0x100} bytes below the top of RAM (\code{0x3ff00},
+\code{0x5ff00} or \code{0x7ff00}).  It survives restarts and is how the ROM and the system image
+communicate:
+
+\begin{center}
+\begin{tabularx}{\linewidth}{lL}
+\toprule
+Offset & Contents \\
+\midrule
+\code{0x00--0x1f} & debugger breakpoint addresses \\
+\code{0x24} & the instructions under the breakpoints \\
+\code{0x36} & debugger and bugcheck flags \\
+\code{0x3c}, \code{0x3e} & self-test repeat count and flags \\
+\code{0x48} & flags: a bugcheck happened, dump done, load from the host at \code{0x68} \\
+\code{0x4a} & the self-test results (\code{d6}) \\
+\code{0x4e} & the NVRAM bad-block mask \\
+\code{0x58--0x67} & the bugcheck record: PC, SP, SR, value, code \\
+\code{0x68}, \code{0x6e} & the load host's and the dump host's Ethernet addresses \\
+\code{0x74} & the marker ``\code{dump}'' \\
+\code{0x80} & ROM entry points for the system image: debugger, bugcheck, restart \\
+\code{0x9e} & where the factory parameters are in the ROM \\
+\code{0xb0--0xe9} & the parameters of the MOP PARAMETER LOAD message \\
+\code{0xea} & the ROM version, ``BL18'' \\
+\code{0xf2} & the SYSTEM~ID interval \\
+\code{0xff} & checksum \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Below the block the ROM keeps its stack (block address $-$ \code{0x1f00}), its heap and its
+receive buffers.
+
+\section{The boot program}
+
+The boot program (\code{0x183936}) builds exception stubs, starts its timers, sets up the heap
+and the console, prints the banner
+
+\begin{lstlisting}
+Local -901- Initializing DECserver "08-00-2B-xx-xx-xx" -- ROM BL18, H/W Rev ...
+\end{lstlisting}
+
+and the self-test messages, and runs the MOP load described in Chapter~\ref{ch:mop}.  A fatal
+error in the ROM or in the loaded software ends in the bugcheck routine (\code{0x1853ea}), which
+prints message 913 with the PC, SP, SR, a value and a code, may dump memory to a host, and
+restarts.
+
+\section{The console}
+
+The console is the port named by the NVRAM (port~1 by default), at that port's speed and format
+(9600 baud, 8 bits, no parity by default).  The driver does line input with DELETE, CTRL/U and
+CTRL/R and obeys XON/XOFF.  CTRL/P after a failed load restarts the boot.  Messages are made by a
+formatter (\code{0x185e42}) whose directives are a percent sign, an optional count~$n$, and a
+letter: \code{\%nA} strings, \code{\%nL} counted strings, \code{\%nH} hexadecimal, \code{\%nD}
+decimal, \code{\%nB} binary, \code{\%nN} new lines, \code{\%nS} spaces.
+
+The messages are numbered: 901--908 for initialization, loading and dumping; 912--916 for
+failures (timeout, bugcheck, transmission, invalid image); 920--936 for parameter, port and
+checksum errors; 941--944 for the transceiver loopback and heartbeat; 950--951 for advice and
+retries.
+
+\section{The console debugger}
+
+The ROM has a small debugger, in DEC's terms a subset of the RSX-11 ODT.  It is entered after
+``904 Image load complete'', just before the system image starts, and after a fatal bugcheck,
+but only when the ODT bit of the server parameters is set (it is clear in the factory defaults);
+the system image's undocumented ODT command also enters it.  It prompts with ``\code{*}'':
+
+\begin{center}
+\begin{tabularx}{\linewidth}{lL}
+\toprule
+Command & Action \\
+\midrule
+\code{b}$n$ \textit{addr} & set breakpoint $n$ (0--7); \code{bc}$n$, \code{bc} clear one or all \\
+\code{d} \textit{start end} & dump memory, words and ASCII; CTRL/C stops it \\
+\code{e} \textit{addr} & open a word; \code{eb} a byte; \code{e@} a long through a pointer \\
+\code{g} [\textit{addr}] & go \\
+\code{r} & print the registers \\
+\code{\$a}$n$, \code{\$d}$n$, \code{\$s}, \code{\$b} & open a register or the SR; list the breakpoints \\
+\code{s}, \code{n} & single step on and off \\
+\code{*}, \code{-} & next location; close the location \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Breakpoints are \code{TRAP \#0} instructions; ``go'' resumes with the trace bit set, so that the
+instruction under the breakpoint can execute before the breakpoint is put back.

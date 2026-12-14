@@ -1,0 +1,50 @@
+% nvram.tex - ds200sim manual: the NVRAM file and the front panel
+
+\chapter{The NVRAM and the Front Panel}
+\label{ch:nvram}
+
+\section{The NVRAM file}
+
+The DECserver~200 keeps its settings (the server and port parameters given with DEFINE
+commands) and a log of self-test failures in a 2~KB EEPROM, the NVRAM.  \opt{nvram FILE} keeps the simulated NVRAM in a file:
+
+\begin{itemize}
+\item The file is 2048 bytes: NVRAM byte \textit{n} is at file offset \textit{n} (on the board,
+  at address $\mathtt{0x80001} + 2n$).
+\item It is created if it does not exist.  Every write the firmware makes goes to the file at
+  once, so the file is up to date even if the simulator is killed.
+\item A missing file, or one that is all 0xff bytes, is treated as an erased part as it came to
+  the factory: the simulator sets the hardware revision bytes (0xb9, 0xba and their checksum
+  0xbb, which only the factory set) to revision ``A.A'', and holds the reset switch at
+  power-up, so that the boot ROM writes the factory defaults.  Without the revision bytes the
+  boot ROM would report 932 ``Hardware revision level checksum error'' on every start.
+\item Without \opt{nvram}, every run starts with an erased NVRAM, and its contents are lost at
+  exit.
+\end{itemize}
+
+To return a unit to its factory settings, delete its NVRAM file, or run once with
+\opt{reset-switch}, which holds the reset switch during the first simulated second as an
+operator would.  Either way the boot ROM writes the defaults, which takes about 20 simulated
+seconds.
+
+\section{The front panel LEDs}
+\label{sec:leds}
+
+The unit has four LEDs: power, DIAG, SOFT and network.  \opt{leds} reports them on standard
+error whenever they change, at most 20 times a simulated second:
+
+\begin{lstlisting}
+ds200sim: LEDs: power on, DIAG on, SOFT on, network on
+ds200sim: LEDs: power on, DIAG off, SOFT off, network off
+\end{lstlisting}
+
+DIAG and SOFT are chosen by the configuration latch and the self-test LED output; the network
+LED lights while the firmware sets it through the latch, and for 50 simulated milliseconds
+after each frame received.  After a clean start, with the system image running, DIAG and SOFT
+are both on.  The LEDs' hardware is described in the design report.  With
+\code{-v}, the LEDs are also reported when the simulator stops.
+
+\section{The reset switch}
+
+The reset switch is held at power-up when the NVRAM is erased, or when \opt{reset-switch} is
+given.  It cannot be pressed while the simulator runs.

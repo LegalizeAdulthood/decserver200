@@ -1,0 +1,92 @@
+% system.tex - chapter: the system image and its executive
+
+\chapter{The System Image}
+\label{ch:system}
+
+\code{PR0801ENG.SYS} is the DECserver~200's operating software: ``DECserver 200 Terminal Server
+V3.3A (BL40) -- LAT V5.1'', the English version (the last three letters name the language).  Its
+HELP screens carry ``Copyright 1988, 1989 Digital Equipment Corporation''.  The file is 194,560
+bytes, about 29,300 instructions and 74~KB of text and tables.
+
+\section{The file}
+
+The load host loads the whole file at \code{0x1400}, so a file offset plus \code{0x1400} is a
+memory address.  The first 512 bytes are an RSX-11 task image label block, with little-endian
+words, as made by the RSX task builder or a tool modeled on it: the task name ``DS2\$WR'' and
+partition ``SYSTEM'' in RAD50, the base address \code{0x1600}, the size in 64-byte blocks
+(\code{0xbd2}), flags, a date that reads 20 March 1995 (inferred), and the transfer address
+\code{0x1600}.  The boot ROM does not use the header; the load host does.  The image proper begins
+at \code{0x1600} with a jump to the startup code.
+
+\begin{center}
+\begin{tabularx}{\linewidth}{lL}
+\toprule
+Address & Contents \\
+\midrule
+\code{0x1400--0x15ff} & the image header \\
+\code{0x1606--0x42c9} & initialized data: the version string, autobaud tables, the command grammar, the HELP topic tree, keywords, state tables \\
+\code{0x42ca--0x7fff} & startup, the executive, the LAT directory and queues \\
+\code{0x8000--0xbfff} & the LAT protocol engine \\
+\code{0xc000--0xffff} & LAT sessions, modem control, the LANCE driver, command actions \\
+\code{0x10000--0x13fff} & serial port drivers, HELP, login, autobaud, port commands \\
+\code{0x14000--0x17fff} & SET/DEFINE command actions, displays \\
+\code{0x18000--0x1e9fb} & displays, the command interpreter, the message formatter, MOP remote console, session management \\
+\code{0x1e9fc--0x30bff} & messages, display formats, the HELP text \\
+\code{0x30b00--0x5ccff} & (not in the file) memory pools, cleared at startup \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The version string at \code{0x1606}, ``BL40'', is the software's base level; it appears in the
+banner and in SYSTEM~ID.
+
+\section{Startup}
+
+The startup code (\code{0x42ca}) runs at interrupt level~5 with its stack at \code{0x5db40}.  It
+clears the variables at \code{0x800--0x15ff} and the pools; programs the DUART timers and installs
+the interrupt vectors; copies the station address from the PROM; takes the self-test results
+and the NVRAM status from the ROM's parameter block; copies the server parameters from the NVRAM
+(or the ROM's factory defaults, when the ROM found the NVRAM block bad), supplying a default
+name (``LAT\_'' and the station address in hexadecimal) and prompt (``\code{Local> }''); sets up
+the memory pools and, for each of the eight ports, its data structures; initializes the ports;
+starts the LANCE, the local LAT node and its services; writes the config latch; and enters the
+idle loop at interrupt level~0.
+
+\section{The executive}
+
+There is no process scheduler.  The system runs on interrupts, a 100~Hz clock and an idle loop.
+
+\begin{description}
+\item[The idle loop] (\code{0x5422}) checks that the stack is at its top, adds one long word of
+  the image to a running checksum and compares the total with the first pass's (bugcheck
+  \code{0x200} if the code has been overwritten), restarts the DUART2 timer and feeds the
+  software watchdog, runs deferred work, and counts its passes for the CPU load shown by SHOW
+  SERVER STATUS.
+\item[The clock] (\code{0x5512}, level~2) runs the timer queue, modem signal changes, one NVRAM
+  byte, the periodic SYSTEM~ID, received frames, the LAT circuit timers and queued transmissions
+  on every tick; counters, CPU and memory use, keep-alives and service announcements every
+  second; connection retries every 30 seconds; node reachability, inactivity logouts and the
+  shutdown countdown every minute.
+\item[DRAM refresh and the software watchdog] (\code{0x4bfe}, level~6).  The refresh handler
+  executes 256 instruction words from RAM and counts down a watchdog that the idle loop resets;
+  if it runs out (about 20 seconds, inferred), the system bugchecks with code \code{0x299}.
+\item[Memory] comes from four first-fit pools with eight-byte block headers: permanent
+  (\code{0x30b00}), dynamic (\code{0x3b700}), reserve (\code{0x54700}) and small
+  (\code{0x39350}).  When the dynamic pool runs out, unreachable LAT nodes are purged.
+\item[Lists] are doubly linked, with a head of (first, last).
+\item[Timers] are a delta queue of entries holding the expiry, an interval, an identifier, an
+  owner, a routine and its argument.
+\item[The NVRAM writer] queues requests and writes one byte per tick, only where the byte
+  differs, arming each write; when a request finishes it recomputes the block's checksum.
+\item[Bugcheck] (\code{0x540c}): the caller pushes its PC and SR, a code and a value; the routine
+  marks the parameter block and jumps into the boot ROM's bugcheck routine, which prints 913, may
+  dump, and restarts.
+\end{description}
+
+Bugcheck codes of the system image include \code{0x200} image checksum, \code{0x211} LANCE memory
+error, \code{0x212} LANCE initialization timeout, \code{0x214} LANCE buffer error, \code{0x215}
+idle loop stack, \code{0x216} list element missing, \code{0x217} freeing an unknown block,
+\code{0x220} and \code{0x227} line input errors, \code{0x221} NVRAM address in no block,
+\code{0x226} permanent pool exhausted, \code{0x228}, \code{0x229} and \code{0x232} LAT directory
+errors, \code{0x270} and \code{0x271} session management, \code{0x299} watchdog, and \code{0x300}
+the undocumented CRASH command.

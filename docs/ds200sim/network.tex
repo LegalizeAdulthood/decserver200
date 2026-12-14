@@ -1,0 +1,199 @@
+% network.tex - ds200sim manual: the network backends
+
+\chapter{The Network}
+\label{ch:network}
+
+The simulated LANCE Ethernet controller exchanges frames with a backend chosen with
+\opt{network}.  The transceiver itself is always present, so the boot ROM's external loopback
+test passes with any backend (unless the \code{no-transceiver} fault is injected).
+
+\begin{tabularx}{\textwidth}{@{}lL@{}}
+\toprule
+Backend & Network \\
+\midrule
+\code{none} & No network beyond the transceiver (the default). \\
+\code{mop} & The MOP load host built into the simulator. \\
+\code{tap:NAME} & An existing Linux TAP interface (Linux only). \\
+\code{eth:NAME} & An Ethernet interface itself, through a raw socket on Linux or a BPF device
+  on MacOS X (root). \\
+\bottomrule
+\end{tabularx}
+
+\section{No network}
+
+With \opt{network none} the boot ROM's requests for a system image go unanswered.  After its
+self tests it reports
+
+\begin{lstlisting}
+Local -902- Waiting for image load
+Local -912- Load failure, timeout
+\end{lstlisting}
+
+a few times, and then \code{Local -951- DECserver will retry operation in 4 minutes}; these
+are the boot ROM's own messages.  This is enough to run the self tests.
+
+\section{The built-in MOP load host}
+
+\opt{network mop} connects the unit to a MOP load host inside the simulator, at Ethernet
+address AA-00-04-00-FE-FD.  It answers the boot ROM's REQUEST PROGRAM, sent to the load
+assistance multicast address, with an ASSISTANCE VOLUNTEER, and then sends the whole load file
+in MEMORY LOAD messages of 1000 bytes, one for each REQUEST MEMORY LOAD, ending with a
+PARAMETER LOAD WITH TRANSFER ADDRESS.  It serves the file given with \opt{load} (by default
+\code{images/PR0801ENG.SYS}) under whatever file name the unit asks for, so an SDK program is
+loaded in place of the system image simply by naming it with \opt{load}.
+
+The file is read when the simulator starts; after rebuilding it, start the simulator again.
+Its load address and transfer address are taken from its RSX task header, which both
+PR0801ENG.SYS and SDK programs have; for a file without a usable header the load host says so
+and loads it at 0x1400 to start at 0x1600.
+
+The load host does nothing else: it does not answer SYSTEM ID messages, does not take dumps
+(after a bugcheck the boot ROM's dump request times out and the unit loads again), and there
+is no LAT host in the simulator.  With \code{-v} it reports each load:
+
+\begin{lstlisting}
+ds200sim: MOP: REQUEST PROGRAM from 08-00-2b-1d-20-01; volunteering
+ds200sim: MOP: loading images/PR0801ENG.SYS
+ds200sim: MOP: load complete
+\end{lstlisting}
+
+\section{Other stations' traffic}
+
+\opt{network-noise N} adds \code{N} frames a second of other stations' traffic, generated in
+the simulator, to whichever network is chosen: broadcasts, LAT and MOP multicasts, and unicasts
+addressed to other stations, as on a busy LAN.  The firmware's address filtering and its
+handling of a loaded network can be tested this way without a real LAN.  \code{make test} uses
+it.
+
+\section[A real Ethernet interface: eth:NAME]{A real Ethernet interface: \code{eth:NAME}}
+\label{sec:eth}
+
+\opt{network eth:NAME} puts the simulated unit directly on the LAN of the host's Ethernet
+interface \code{NAME}, with no bridge or TAP interface to set up, and without disturbing the
+host's own networking.  On Linux it needs root, or the \code{CAP\_NET\_RAW} capability:
+
+\begin{lstlisting}
+# build/ds200sim --network eth:eth0 --realtime \
+    --ethernet 08-00-2B-1D-20-42 --nvram ds200.nvram
+\end{lstlisting}
+
+Replace \code{eth0} with the interface's name (\code{ip link} lists them).  The simulator opens
+a raw packet socket on the interface and sends the unit's frames out of it as they are.
+Because the unit has a station address of its own, the simulator puts the interface in
+promiscuous mode while it runs; the kernel ends that when the simulator exits, however it
+exits.  It also joins the multicast groups a DECserver listens to (LAT service announcements
+and solicitations, MOP dump/load and remote console, Ethernet loopback assistance), which a
+wireless interface needs even in promiscuous mode.  Frames that other programs on the same host
+send out of the interface reach the simulated unit as well, so a load host or LAT software on the same host can serve it, as can
+the real hosts on the LAN.  The unit's own frames are not passed back to it.
+
+On MacOS X the simulator uses a BPF device (\code{/dev/bpf0}, \code{/dev/bpf1} and so on)
+instead of a raw socket, and works as it does on Linux.  Run it as root.  Read and write access
+to the BPF devices (as given, for example, by the ChmodBPF set-up that Wireshark installs) is
+enough to send and receive, but joining the multicast groups needs root, and without them a
+wireless interface drops the LAT service announcements.  The simulator leaves the groups again
+when it stops.  The interfaces are named \code{en0}, \code{en1} and so on; \code{ifconfig -l}
+lists them, and \code{networksetup -listallhardwareports} says which is which (on many Macs,
+\code{en0} or \code{en1} is the Wi-Fi).
+
+\begin{itemize}
+\item \textbf{Give the unit an address of its own} with \opt{ethernet}.  The default,
+  08-00-2B-1D-20-01, may be that of a real unit on the same LAN.
+\item \textbf{Use \opt{realtime}.}  Unpaced, the simulated unit runs many times faster than
+  real time and its MOP timers expire before a real host can answer.
+\item \textbf{Set up the load host} for the unit's address.  The unit asks for the file named
+  by its ``software'' parameter, \code{PR0801ENG} with the factory settings (\code{DEFINE
+  SERVER SOFTWARE} changes it).  \code{mopd} looks for it in its MOP file directory
+  (\code{/tftpboot/mop} in most builds) as \code{PR0801ENG.SYS}; some builds expect the name in
+  lower case.  On OpenVMS, the LANACP load server is set up with LANCP; see the OpenVMS
+  documentation.
+\end{itemize}
+
+\subsection{On a wireless interface}
+\label{sec:wireless}
+
+A wired interface is the simpler choice.  A wireless interface can send frames only from its
+own address: frames from any other address are dropped by the driver or by the access point,
+although they still appear in a \code{tcpdump} on the interface.  On a wireless interface:
+
+\begin{enumerate}
+\item give the unit the interface's own address: \opt{ethernet} with the address that
+  \code{ip link show NAME} reports (on MacOS X, the \code{ether} line of
+  \code{ifconfig NAME});
+\item set up the load host for that address;
+\item stop the host's own LAT software (\code{latd}) for as long as the simulator runs.
+  Because the unit and the host share one address, \code{latd} also receives the LAT frames
+  meant for the unit, answers them for circuits it does not know, and the LAT hosts then
+  refuse the unit's connections with ``Communication protocol error''.
+\end{enumerate}
+
+The simulator notices that the unit has the interface's own address, and says so when it
+starts.  The frames sent to that address are then the host's as well as the unit's, and the
+simulator gives the unit only the MOP, LAT, loopback and 802.3 frames among them; the host's own
+traffic (IP, ARP and the rest) is left to the host.  The boot ROM cannot load among that traffic:
+a MOP reply that arrives while the ROM has no receive buffer posted goes to its discard buffer,
+and the load times out (\code{912 Load failure, timeout}).
+
+On MacOS X, the interface's address may be a ``Private Wi-Fi Address'' that changes from time to
+time; use the address that \code{ifconfig} shows when the simulator starts.
+
+This has been tested: on Linux, the OpenVMS system loaded the unit through a wireless interface
+set up this way; on MacOS X, \code{mopd} loaded it through the Mac's Wi-Fi interface, and it
+served a LAT session to the VAX.
+
+\subsection{Watching the traffic}
+
+If the unit is not loaded, watch its MOP and LAT frames (MOP load and dump 0x6001, remote
+console 0x6002, LAT 0x6004, loopback 0x9000):
+
+\begin{lstlisting}
+# tcpdump -i eth0 -e -n 'ether proto 0x6001 or ether proto 0x6002
+    or ether proto 0x6004 or ether proto 0x9000'
+\end{lstlisting}
+
+The unit sends SYSTEM ID to AB-00-00-02-00-00 and REQUEST PROGRAM to AB-00-00-01-00-00 as soon
+as its self tests finish.  If those frames appear and no ASSISTANCE VOLUNTEER comes back, the
+problem is on the load host's side.
+
+\subsection{What was tested}
+
+On a real LAN in December 2026, on Linux, with \opt{network eth:NAME} as root and
+\opt{realtime}, the boot ROM's self tests passed with the LAN's traffic present; the unit was
+loaded with PR0801ENG.SYS by \code{mopd}, and by an Itanium system running OpenVMS V8.4
+(LANACP); the system image received the LAT service announcements of the hosts on the LAN; and
+LAT sessions worked to a PDP-11 running RSX-11M-PLUS V4.6, a VAX running Ultrix-32 V4.5 and the
+OpenVMS system.
+
+On MacOS X on Apple silicon, as root, with \opt{network eth:NAME} on the Mac's Wi-Fi interface
+and the unit given that interface's own address, the unit was loaded with PR0801ENG.SYS by
+\code{mopd} on another machine, received the LAT service announcements, and served a LAT
+session to the VAX running Ultrix-32 V4.5.
+
+\section[A TAP interface: tap:NAME]{A TAP interface: \code{tap:NAME}}
+
+\begin{note}
+The TAP backend has not yet been run against a real network, and the set-up below has not yet
+been tried with the simulator.  The \code{eth:} backend, above, is the tested way onto a real
+LAN.
+\end{note}
+
+\opt{network tap:NAME} attaches to an existing Linux TAP interface, through
+\code{/dev/net/tun}, and exchanges frames with it as they are.  The simulator does not create
+the interface.  Creating one needs root once; after that, the simulator can run as an ordinary
+user if the interface was created for that user:
+
+\begin{lstlisting}
+# ip tuntap add dev ds200tap mode tap user yourname
+# ip link set ds200tap up
+\end{lstlisting}
+
+The simulated unit and programs on the host that use the TAP interface (a load host such as
+\code{mopd} started on \code{ds200tap}, for example) then see each other's frames.  To reach the
+rest of the LAN, the TAP interface would have to be bridged with the host's Ethernet interface,
+which moves the host's own network configuration to the bridge; \code{docs/simulator.md}
+describes that procedure and its hazards.  Use \opt{realtime} and an Ethernet address of the
+unit's own, as with \code{eth:}.  Remove the interface when done:
+
+\begin{lstlisting}
+# ip link del ds200tap
+\end{lstlisting}

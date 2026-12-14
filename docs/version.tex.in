@@ -1,0 +1,2 @@
+% Generated into version.tex by "make" from src/version.h; do not edit version.tex.
+\newcommand{\dsversion}{@VERSION@}

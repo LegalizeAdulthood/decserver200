@@ -1,0 +1,141 @@
+% building.tex - ds200sim manual: building the simulator
+
+\chapter{Building}
+\label{ch:building}
+
+The simulator is part of the DECserver~200 project tree and is built by its Makefile, with the
+host's own C compiler:
+
+\begin{lstlisting}
+make sim                # builds only build/ds200sim
+make                    # builds everything, build/ds200sim included
+\end{lstlisting}
+
+\code{make sim} needs only a C compiler and \code{make}.  A plain \code{make} also assembles the
+firmware sources and builds the SDK and its example programs, which needs a 68000 cross
+toolchain (Section~\ref{sec:cross}); the simulator itself does not.
+
+\section{The 68000 cross toolchain}
+\label{sec:cross}
+
+Assembling the firmware sources and building the SDK and its example programs need a GCC cross
+toolchain for the Motorola 68000: GCC and GNU binutils for the \code{m68k-elf} target, that is
+\code{m68k-elf-gcc}, \code{m68k-elf-as}, \code{m68k-elf-ld}, \code{m68k-elf-ar} and
+\code{m68k-elf-objcopy}.  The Makefile finds them through the variable \code{CROSS}, their
+common prefix, which defaults to \code{m68k-elf-}; a toolchain installed elsewhere, or with
+another prefix, is named on the command line:
+
+\begin{lstlisting}
+make CROSS=/usr/local/gcc-cross/m68k-elf/bin/m68k-elf-
+\end{lstlisting}
+
+Such a toolchain is readily available, and how to obtain, build or install it is outside the
+scope of this manual.
+
+\section{Make variables}
+
+\begin{tabularx}{\textwidth}{@{}lL@{}}
+\toprule
+Variable & Meaning \\
+\midrule
+\code{HOST\_CC} & The host C compiler (default \code{cc}), used for the simulator and for
+  the two small programs the build uses, \code{build/interleave} and \code{build/mksys}.  In
+  this Makefile \code{CC} names the 68000 cross compiler, so the host compiler has a variable
+  of its own. \\
+\code{SIM\_CC} & The host C compiler used for the simulator alone (default \code{HOST\_CC}). \\
+\code{PREFIX}, \code{BINDIR}, \code{MANDIR}, \code{DS200DIR}, \code{DESTDIR} & Where
+  \code{make install} puts the files (Section~\ref{sec:install}). \\
+\code{CROSS} & The prefix of the 68000 cross toolchain (default \code{m68k-elf-}; see
+  Section~\ref{sec:cross}). \\
+\code{CFLAGS} & Compiler options (default \code{-Os}); the simulator's warning options are
+  always added. \\
+\code{CPPFLAGS}, \code{LDFLAGS} & Preprocessor and linker options, passed through. \\
+\bottomrule
+\end{tabularx}
+
+For example, a build for debugging with another compiler:
+
+\begin{lstlisting}
+make sim SIM_CC=clang CFLAGS="-O0 -g"
+\end{lstlisting}
+
+\section{What is built}
+
+The result is one program, \code{build/ds200sim}.  The 68000 processor is Musashi~4.60 by Karl
+Stenerud, kept unmodified in \code{src/sim/musashi/}: its instruction handlers are generated
+during the build by its own generator, \code{m68kmake}, into \code{build/musashi/}.  The rest
+of the simulator is one C module per device of the board, in \code{src/sim/}.
+
+\code{build/ds200sim --version} prints the program name and its version, which comes from
+\code{src/version.h}; for the version this manual describes, it prints
+``\code{ds200sim \dsversion}''.
+
+\section{Installing}
+\label{sec:install}
+
+\code{make install} installs the simulator and its manual page, and, in a directory of their
+own, \code{DS200DIR}, the firmware images and the SDK for writing programs of your own:
+
+\begin{tabularx}{\textwidth}{@{}lL@{}}
+\toprule
+File & Installed as \\
+\midrule
+\code{build/ds200sim} & \code{BINDIR/ds200sim} \\
+\code{docs/man/ds200sim.1} & \code{MANDIR/man1/ds200sim.1} \\
+\code{images/273E5.BIN}, \code{images/272E5.BIN}, \code{images/PR0801ENG.SYS} &
+  \code{DS200DIR/images/}, under the same names \\
+\code{build/HELLO.SYS}, \code{build/NETMON.SYS} & \code{DS200DIR/images/}, the example
+  programs' images \\
+\code{src/sdk/include/ds200/*.h} & \code{DS200DIR/include/ds200/}, the SDK's headers \\
+\code{src/sdk/libds200.a}, \code{src/sdk/crt0.o}, \code{src/sdk/ds200.ld} & \code{DS200DIR/lib/},
+  the board support library, its startup code and its linker script \\
+\code{build/mksys} & \code{DS200DIR/bin/mksys} \\
+\code{src/examples/hello/hello.c}, \code{src/examples/netmon/netmon.c} &
+  \code{DS200DIR/examples/hello/}, \code{DS200DIR/examples/netmon/} \\
+\code{src/examples/template/} & \code{DS200DIR/examples/template/}, set to use the installed
+  SDK and simulator \\
+\bottomrule
+\end{tabularx}
+
+\code{PREFIX} defaults to \code{/usr/local}, \code{BINDIR} to \code{PREFIX/bin}, \code{MANDIR} to
+\code{PREFIX/share/man} and \code{DS200DIR} to \code{PREFIX/ds200sim}.  \code{DESTDIR},
+empty by default, is put in front of all of them, to stage an installation in another
+directory.  \code{make install-sim} installs only the simulator, its manual page and the
+firmware images, and \code{make install-sdk} only the rest.  \code{make uninstall}, with the
+same variables, removes the files again.
+
+The simulator is built with \code{DS200DIR/images} in it: an image it uses by default that is
+not under \code{images/} in the current directory is read from there, so an installed
+simulator runs from any directory.  Give the same \code{PREFIX} (or \code{DS200DIR}) to
+\code{make} and to \code{make install}; if they differ, \code{make install} rebuilds the part of
+the simulator that holds it.  For example, as root (with \code{su}):
+
+\begin{lstlisting}
+make PREFIX=/opt/ds200sim
+su -c "make install PREFIX=/opt/ds200sim"
+\end{lstlisting}
+
+A copy of the installed template, \code{DS200DIR/examples/template}, builds a program anywhere
+with the installed SDK and runs it with the installed simulator, without the project tree.
+
+\section{Files the simulator needs}
+
+The simulator does not contain the firmware.  It reads the two boot ROM images and the system
+image from files, by default from \code{images/} in the project tree, with names relative to
+the current directory:
+
+\begin{tabularx}{\textwidth}{@{}lL@{}}
+\toprule
+File & Option to choose another \\
+\midrule
+\code{images/273E5.BIN} & \opt{rom-even FILE}: the even-byte boot ROM, 16~KB \\
+\code{images/272E5.BIN} & \opt{rom-odd FILE}: the odd-byte boot ROM, 16~KB \\
+\code{images/PR0801ENG.SYS} & \opt{load FILE}: the image the built-in MOP load host serves \\
+\bottomrule
+\end{tabularx}
+
+Run the simulator from the top of the project tree, give these options with full paths, or
+install it (Section~\ref{sec:install}), which lets it find the installed images.
+The images that \code{make} builds from the project's sources in \code{build/} are identical
+to these (that is what \code{make check}
+proves), and can be given instead.

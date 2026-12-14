@@ -1,0 +1,41 @@
+% ports.tex - chapter: serial ports, modem control and session management
+
+\chapter{Ports, Modems and Sessions}
+\label{ch:ports}
+
+\section{The port drivers}
+
+Each port has a \code{0x352}-byte block whose offsets \code{0x0e--0x99} are the RAM copy of the
+port's NVRAM parameters.  The receive interrupt handler is reached through a jump instruction in
+the block, switched among four handlers: interactive, PASSALL, PASTHRU, and local mode (the
+``\code{Local>}'' command line).  The drivers handle the character formats and speeds,
+XON/XOFF flow control and the hardware alternatives CTS/RTS and DSR/DTR, break, the forward,
+backward and local switch characters, loss notification (a bell for each lost character),
+autobaud, the login with username and password, and the local mode line editor (DELETE, CTRL/U,
+CTRL/R, CTRL/Z and ``?'' for help).
+
+Autobaud matches the received bit pattern of a carriage return against tables of possible
+values at \code{0x160c} and \code{0x1626}, each entry giving the next speed to try; a carriage
+return then selects 8 bits without parity and a carriage return with its high bit set selects 7
+bits with even parity.
+
+\section{Modem control}
+
+On RS-232 builds each port can use modem control.  A table-driven state machine per port
+(\code{0x3da8}) works through the signals DTR, DSR, DCD, RI, CTS and RTS: waiting for a ring,
+raising DTR to answer, waiting for carrier, the connected state, a two-second grace period when
+carrier drops, and a hang-up that holds DTR off for five seconds.  It also supports dual-speed
+modems with the DSRS output and the SMI input, choosing the port's alternate speed when the
+modem reports the faster rate, and the port options DTR wait, DSR logout and signal check.  The
+events come from the gate array's interrupts and the DUARTs' input port change interrupt.
+
+\section{Session management}
+
+Terminals that can hold several sessions at once (DEC's multisession terminals, such as the
+VT330 and VT340; the code itself names only the ``multisessions'' port characteristic) talk to
+the server with a session management protocol, TD/SMP
+(``030 Session management activated'').  Its messages are framed by DC4 (\code{0x14}) and FS
+(\code{0x1c}); single characters select the operation (credits, open, disconnect, select,
+query, reply, reset, enable, \ldots), numbers are sent in five-bit groups, and names end with
+\code{0x1f}.  A state machine (\code{0x3de0}) drives it.  The meanings of several of the codes
+are read from the code only and are marked as such in the source.

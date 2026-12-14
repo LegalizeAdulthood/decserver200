@@ -1,0 +1,49 @@
+% simulator.tex - chapter: the simulator as evidence
+
+\chapter{The Simulator as Evidence}
+\label{ch:simulator}
+
+\code{ds200sim} simulates a DECserver~200 well enough to run the original boot ROM and system
+image unmodified: the 68000 with the board's bus timing, memory and parity, the four DUARTs, the
+EEPROM, the modem control gate array and the LANCE, with serial lines and a network attached to
+the host.  It is a command line program in C, built on the Musashi 68000 core (Karl Stenerud,
+MIT license); the rest is the project's own.  This chapter is about what running the firmware in
+it showed: that the reconstruction of the hardware holds, and what it taught about the board.
+
+\begin{note}
+The simulator itself (building it, its options, its serial line and network backends, and how
+to use it) is documented in its own manual, \code{docs/ds200sim-manual.pdf}, and in its manual
+page, ds200sim(1).
+\end{note}
+
+\section{Results}
+
+\begin{itemize}
+\item All the boot ROM's self tests pass, also looping in manufacturing mode, and injected faults
+  (a bad PROM checksum, a ROM CRC error, a dead timer, a bad NVRAM checksum, no transceiver, no
+  heartbeat) fail the tests that check for them, with the ROM's own messages.
+\item The ROM loads PR0801ENG.SYS from the built-in load host, and the system image reaches its
+  ``\code{Local>}'' prompt; SHOW SERVER, SHOW PORT, HELP and the other commands work, on several
+  ports at once.
+\item The Ethernet library of Chapter~\ref{ch:sdk} sends and receives through the simulated
+  LANCE: \code{NETMON.SYS} receives other stations' traffic as filtered, and the built-in load
+  host's answer to the frames it sends.
+\item Programs built with the library of Chapter~\ref{ch:sdk} run: \code{HELLO.SYS} was the
+  library's first test.
+\item On a real LAN (December 2026), attached to the Ethernet interface, the simulated unit was
+  loaded by the network's MOP server, received the LAT service announcements of the hosts, and
+  served LAT sessions to a real PDP-11 running RSX-11M-PLUS V4.6, a real VAX running
+  Ultrix-32 V4.5, and an Itanium system running OpenVMS V8.4, which also loaded it over a
+  wireless interface.  Run on MacOS X through the Mac's Wi-Fi interface, it was loaded by the MOP
+  server and served a LAT session to the VAX.
+\end{itemize}
+
+\section{What it taught about the hardware}
+
+Simulation forced several questions that reading the code had left open.  The self tests'
+timing only works with two wait states per bus cycle.  The DUART counter/timers must give one
+interrupt per preset count when their handler restarts them.  The LANCE must ignore the network
+while in loopback, or the ROM's LANCE tests fail on a busy LAN.  The system image keeps the ROM's
+parameter block at the fixed address \code{0x5ff00}, so it runs only with 384~KB, which matches
+the DECserver builds in the parts lists; and it writes through a null pointer to
+\code{0xfffffc}, which the board's 21-bit decode turns into a harmless write to the ROM.

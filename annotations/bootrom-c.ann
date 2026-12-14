@@ -1,0 +1,1196 @@
+#
+#  bootrom-c.ann - annotations for the boot ROM, 0x1858e0-0x188000: the
+#  serial interrupt handlers, the console driver and formatter, the LANCE
+#  driver, the console debugger, the messages and the ROM CRC
+#
+# Copyright (c) 2026 Large Scale Systems Museum
+# By Dave McGuire <mcguire@lssmuseum.org>
+#
+
+# ---------------------------------------------------------------------
+# RAM variables used by this region.
+# ---------------------------------------------------------------------
+
+equ console_ptr 000590 pointer to the console port structure
+equ port_tx_flags 000616 bit n: port n had a transmit interrupt
+equ port_rx_discard 000617 last character from a non-console port
+equ console_line_a4 000618 console structure saved over the line handler
+
+equ dbg_saved_sr 000402 debugger: saved SR
+equ dbg_saved_pc 000404 debugger: saved PC
+equ dbg_saved_regs 000408 debugger: saved d0-d7/a0-a7
+equ dbg_saved_a0 000428 debugger: saved a0
+equ dbg_saved_a4 000438 debugger: saved a4
+equ dbg_saved_sp 000444 debugger: saved a7 (SP)
+equ dbg_saved_vec_15c 000448 debugger: saved vector at 0x15c
+equ dbg_saved_duart_vecs 000468 debugger: saved vectors 0x120-0x13c, 0x1a0-0x1bc
+equ dbg_saved_lance_vec 0004a8 debugger: saved LANCE vector (0x17c)
+equ dbg_args 0004ac debugger: formatter arguments / scratch
+equ dbg_args_1 0004b0 debugger: second formatter argument
+equ dbg_args_2 0004b4 debugger: third formatter argument
+equ dbg_number 0004cc debugger: parsed hex number (long)
+equ dbg_error_arg 0004ec debugger: argument vector of the error message
+equ dbg_continuation 0004f0 debugger: where to resume in the entry handler
+equ dbg_bp_index 0004f4 debugger: current breakpoint number
+equ dbg_location 0004f8 debugger: address of the open location
+equ dbg_dump_end 0004fc debugger: last address of the dump
+equ dbg_dump_addr 000500 debugger: next address of the dump
+equ dbg_console 000508 debugger: console port structure
+equ dbg_return 000510 debugger: return address of the line handler
+
+equ lance_tx_watchdog 000576 LANCE transmit watchdog count (200)
+equ lance_tx_timer 000578 LANCE transmit timer (100) ?
+equ lance_rx_ring_base 0006e2 LANCE receive ring: first descriptor
+equ lance_rx_next 0006e6 LANCE receive ring: next to examine
+equ lance_rx_fill 0006ea LANCE receive ring: next to give a buffer
+equ lance_rx_ring_last 0006ee LANCE receive ring: last descriptor
+equ lance_tx_ring_base 0006f2 LANCE transmit ring: first descriptor
+equ lance_tx_reclaim 0006f6 LANCE transmit ring: next to complete
+equ lance_tx_next 0006fa LANCE transmit ring: next to fill
+equ lance_tx_ring_last 0006fe LANCE transmit ring: last descriptor
+equ lance_csr0 000702 LANCE CSR0 at the last interrupt
+equ lance_tx_buffer 000704 LANCE transmit buffer (data part)
+equ lance_tx_queue 000708 queue of packets waiting to be sent
+equ lance_idon 000710 set to 0xff by the IDON interrupt
+equ lance_flags 000712 bit 0 initialized, bit 1 transmitter busy
+equ lance_init_block 000714 pointer to the LANCE initialization block
+equ station_address 000718 our Ethernet address (6 bytes)
+equ lance_discard_rmd 00071e RMD0/1 image pointing at the discard buffer
+equ lance_discard_buffer 000722 receive buffer for unwanted frames
+
+# ---------------------------------------------------------------------
+# The vector installation table and the serial interrupt handlers.
+# ---------------------------------------------------------------------
+
+note 1858e0
+| The vector installation table, used by console_init (0x18573e).  Each
+| record is a 16-bit vector address and a handler address.  The first 16
+| records are installed as they are: the transmit-ready handlers of the 8
+| ports at vectors 0x48-0x4f (0x120-0x13c) and the receive handlers at
+| vectors 0x68-0x6f (0x1a0-0x1bc), one vector per channel and direction,
+| so the board presumably supplies a separate vector for each.  The last
+| two records are installed at the vector address plus 4 times the
+| console port number: the console transmit and receive handlers.
+eol 1858e0 port 0 (DUART 0 A) transmit
+eol 1858e6 port 1 (DUART 0 B) transmit
+eol 1858ec port 2 (DUART 1 A) transmit
+eol 1858f2 port 3 (DUART 1 B) transmit
+eol 1858f8 port 4 (DUART 2 A) transmit
+eol 1858fe port 5 (DUART 2 B) transmit
+eol 185904 port 6 (DUART 3 A) transmit
+eol 18590a port 7 (DUART 3 B) transmit
+eol 185910 port 0 receive
+eol 185916 port 1 receive
+eol 18591c port 2 receive
+eol 185922 port 3 receive
+eol 185928 port 4 receive
+eol 18592e port 5 receive
+eol 185934 port 6 receive
+eol 18593a port 7 receive
+eol 185940 console transmit (+4 * console port)
+eol 185946 console receive (+4 * console port)
+
+func 18594c port0_rx_int
+note 18594c
+| Receive interrupts of the ports that are not the console (0x18594c-
+| 0x1859aa, one per port 0-7): read the character from the receive
+| buffer, which clears the interrupt, into port_rx_discard and ignore it.
+eol 18594c read and discard the character
+label 185958 port1_rx_int
+label 185964 port2_rx_int
+label 185970 port3_rx_int
+label 18597c port4_rx_int
+label 185988 port5_rx_int
+label 185994 port6_rx_int
+label 1859a0 port7_rx_int
+
+func 1859ac console_rx_int
+note 1859ac
+| The console receive interrupt.  a4 = the console structure (console_ptr).
+| A character with an error is dropped after counting it: overrun
+| (+0x22), parity (+0x26), framing (+0x2a); a received break only resets
+| the error status.  XOFF (^S) stops output, XON (^Q) restarts it, ^P
+| sets bit 0 of 0x586 (see the summary), ^C during message output sets
+| the abort flag (+0x3c bit 4, which stops a debugger dump).  While a
+| line is being read (state +0x5b = 1) the character goes into the line
+| buffer and is echoed: DEL rubs out the last character, ^U cancels the
+| line, ^R retypes it, a tab becomes a space, and CR, LF, ESC or a full
+| buffer end the line (ESC is followed by LF and CR in the buffer; LF by
+| CR).  The echo is the line buffer itself: the transmit interrupt
+| outputs the buffer from +0x58 to +0x59.
+eol 1859b6 CR address of the channel
+eol 1859ba a0 = status register
+eol 1859be overrun, parity, framing, break bits
+eol 1859c4 command: reset error status
+eol 1859ca parity error
+eol 1859d0 count parity errors
+eol 1859d4 framing error
+eol 1859da count framing errors
+eol 1859de overrun error
+eol 1859e6 count overrun errors
+eol 1859ee the received character
+eol 1859f2 XOFF?
+eol 1859f8 yes: output stopped
+eol 185a02 XON?
+eol 185a08 output allowed again
+eol 185a0e output pending?
+eol 185a18 yes: enable the transmitter
+eol 185a20 ^P?
+eol 185a26 yes: flag it for the main loop
+eol 185a32 ^C?
+eol 185a38 only while a message is output
+eol 185a42 abort flag (stops a dump)
+eol 185a4c reading a line?
+eol 185a5a DEL?
+eol 185a60 nothing to delete
+eol 185a68 one rubout at a time
+eol 185a72 BS SP BS NUL, then marker 0x7f 7
+eol 185a80 ^U?
+eol 185a86 echo "^U" CR LF
+eol 185a92 terminator kind 2: cancel line
+eol 185a9a ^R?
+eol 185aa0 echo "^R" CR LF
+eol 185aac terminator kind 3: retype line
+eol 185ab4 CR?
+eol 185aba terminator kind 1: end of line
+eol 185ac2 append the echo string to the buffer
+eol 185adc +0x36 buffer pointer, +0x3a count
+eol 185ae2 tab?
+eol 185ae8 becomes a space
+eol 185aec store and echo the character
+eol 185af6 LF and ESC end the line
+eol 185b02 limit (+0x3b) above count (+0x3a)?
+eol 185b06 end of line: ESC gets LF CR
+eol 185b18 append CR (not counted in +0x36)
+eol 185b24 terminator kind 1
+eol 185b2a output pending
+eol 185b30 line terminated?
+eol 185b36 state 2: echo, then act on the line
+eol 185b3c start the echo
+
+func 185b4a port0_tx_int
+note 185b4a
+| Transmit-ready interrupts of the ports that are not the console
+| (0x185b4a-0x185bd8, one per port 0-7): disable the transmitter (command
+| 9: enable receiver, disable transmitter) and set the port's bit in
+| port_tx_flags, so that port_restart_tx can restart it later.
+eol 185b4a command 9: Rx on, Tx off
+eol 185b52 note the port for port_restart_tx
+label 185b5c port1_tx_int
+label 185b6e port2_tx_int
+label 185b80 port3_tx_int
+label 185b92 port4_tx_int
+label 185ba4 port5_tx_int
+label 185bb6 port6_tx_int
+label 185bc8 port7_tx_int
+
+func 185bda console_tx_int
+note 185bda
+| The console transmit-ready interrupt.  It outputs the next character
+| of the current output (pointer +0x54, index +0x58, length +0x59),
+| skipping ESC.  The sequence 0x7f n in the output is not sent: it is the
+| marker of a rubout, and removes itself and the n-1 bytes before it from
+| the line buffer.  When the output is finished, it acts on the state
+| (+0x5b): 1 nothing; 2 (end of an input line) by the terminator kind
+| (+0x5a): 1 calls the line handler (dbg_line_handler), 2 (^U) starts a
+| new line, 3 (^R) outputs the line again; 3 (end of a message) calls the
+| message's completion routine or frees the message; 4 (end of the
+| prompt) starts reading a line.  Then it starts the next output.  When
+| there is nothing to send, or output is stopped by XOFF, it disables
+| the transmitter.  The interrupt priority is lowered to 3 for most of
+| the work and raised to 5 around updates of the counts.
+eol 185be0 CR address of the channel
+eol 185be4 a0 = transmit buffer
+eol 185be6 status: TxRDY?
+eol 185bee stopped by XOFF?
+eol 185bf6 bit 6: ignore XOFF ?
+eol 185bfe command 9: Rx on, Tx off
+eol 185c06 IPL 3
+eol 185c0e output pending (bits 1 and 6)?
+eol 185c18 no: disable the transmitter
+eol 185c20 IPL 5
+eol 185c2c length (+0x59) above index (+0x58)?
+eol 185c30 output finished
+eol 185c3e IPL 3
+eol 185c46 a1 = &output pointer (+0x54)
+eol 185c4c rubout marker?
+eol 185c58 d0 = bytes to remove
+eol 185c5a a3 = start of the removed bytes
+eol 185c6a bytes after the marker:
+eol 185c76 close up the line buffer
+eol 185c7c remove them from the count
+eol 185c8c rubout done
+eol 185c92 back up the output index
+eol 185ca2 output length = line length
+eol 185cac more to output?
+eol 185cb4 ESC is not echoed
+eol 185cba send the character
+eol 185cbc advance pointer and index
+eol 185cc0 more to output?
+eol 185cc6 state 1: reading a line
+eol 185cd0 state 2: end of a line
+eol 185cda terminator ^U?
+label 185ce2 console_begin_line
+eol 185ce2 start a new line: count 0
+eol 185ce6 limit 84 characters
+eol 185cf4 line buffer at +0x5c
+eol 185d04 new line started
+eol 185d0a state 1: reading a line
+eol 185d12 terminator ^R?
+eol 185d1a output the line again
+eol 185d26 less the "^R" CR LF
+eol 185d4c terminator CR?
+eol 185d54 bugcheck 0x31: bad terminator
+eol 185d6c the line handler may change a4
+eol 185d74 debugger: act on the line
+eol 185d88 state 4: end of the prompt?
+eol 185d92 state 3: end of a message?
+eol 185d9a bugcheck 0x32: bad console state
+eol 185db2 the message buffer
+eol 185db6 completion routine?
+eol 185dc0 call it (a0 = the message)
+eol 185dd0 no: free the message
+
+func 185de0 console_read_line
+note 185de0
+| Ask for a line of input on a console: output the prompt (+0x44, length
+| +0x43) and then read a line.  If output is in progress, the request is
+| remembered (+0x20 bit 4) and served when the output is done.  4(a5) =
+| the console structure.  Saves d0/a4.
+func 185dec console_read_line_body
+eol 185df0 console idle?
+eol 185dfc no: input requested
+
+func 185e04 console_queue_message
+note 185e04
+| Output a message buffer on a console: start it now if the console is
+| idle, or append it to the output queue (+0x4c).  4(a5) = the console
+| structure, 8(a5) = the message buffer.  Saves d0/a0-a1/a4.
+func 185e10 console_queue_message_body
+eol 185e18 console idle?
+eol 185e24 append to the output queue
+
+func 185e42 console_printf
+note 185e42
+| Format a message and queue it for output on a console.  4(a5) = the
+| console structure, 8(a5) = the format string, 12(a5) = the address of
+| the argument vector (longs), 16(a5) optional = a completion routine,
+| called by the transmit interrupt with a0 = the message buffer when the
+| message has been sent (it must free the buffer), 20(a5) optional = a
+| value stored at +0xc of the message.  The message buffer (0x66 bytes
+| from the heap) is: +0 queue link, +8 completion routine, +0xc value,
+| +0x11 length, +0x12 the text, at most 84 characters.  Ordinary
+| characters are copied.  A directive is "%", an optional count n of one
+| or two decimal digits (default 1), and a letter: %nA copies n NUL-
+| terminated strings, %nL n counted strings (a length byte first), each
+| from the next argument as a pointer; %nH and %nD convert the next long
+| argument to n hexadecimal digits (leading zeros) or n decimal digits
+| (leading spaces), keeping the low n digits; %nB writes the low n bits
+| of the next long in binary; %nN writes n CR LF pairs and %nS n spaces,
+| using no argument.  "%" before any other letter writes only the
+| letter.  If no buffer can be allocated the message is dropped.  Saves
+| all registers it uses.
+func 185e4e console_printf_body
+eol 185e50 allocate the message buffer
+eol 185e66 none: drop the message
+eol 185e6c clear 0x66 bytes
+eol 185e76 a1 = output, at +0x12
+eol 185e7a a0 = the format string
+eol 185e7e a2 = the argument vector
+eol 185e82 d1 = length so far
+eol 185e86 default count 1
+eol 185e88 at most 84 characters
+eol 185e92 end of the format?
+eol 185e9a directive?
+eol 185ea6 first count digit?
+eol 185eb4 second count digit?
+eol 185ec8 'A': NUL-terminated strings
+eol 185ed4 'B': binary
+eol 185ee0 'D': decimal, padded with spaces
+eol 185ef0 'H': hexadecimal, padded with zeros
+eol 185f00 'L': counted strings
+eol 185f0e 'N': CR LF pairs
+eol 185f1c 'S': spaces
+eol 185f20 any other letter is copied
+eol 185f2c the message length
+eol 185f30 the optional arguments:
+eol 185f36 20(a5): value at +0xc
+eol 185f3c 16(a5): completion routine at +8
+eol 185f52 queue the message
+
+func 185f5e fmt_copy_string
+note 185f5e
+| Copy a NUL-terminated string from (a4) to the message at a1, at most
+| d2 characters and up to the 84-character limit.  d1 = the length so
+| far, updated.
+func 185f76 fmt_ascii_strings
+note 185f76
+| The %nA directive: copy d0 NUL-terminated strings, each pointed to by
+| the next argument at (a2)+.  Saves a4.
+func 185f82 fmt_ascii_strings_body
+eol 185f86 no length limit
+func 185f92 fmt_counted_strings
+note 185f92
+| The %nL directive: copy d0 counted strings (a length byte, then the
+| characters), each pointed to by the next argument at (a2)+.  Saves a4.
+func 185f9e fmt_counted_strings_body
+eol 185fa4 the length byte
+func 185fae fmt_binary
+note 185fae
+| The %nB directive: write the low d0 bits of the next argument (a long
+| at (a2)+) as binary digits, bit 0 last.  Saves d3-d4/a3.
+func 185fba fmt_binary_body
+eol 185fba the digits are written from the right
+func 185fe6 fmt_number
+note 185fe6
+| The %nD and %nH directives: write the next argument (a long at (a2)+)
+| right-justified in d0 digits of radix d3 (10 or 16), filling on the
+| left with the character d4 (space or '0').  Digits beyond d0 are lost
+| from the left.  The 32-bit value is divided in two 16-bit steps while
+| its high word is nonzero.  Saves d5-d6/a3.
+func 185ff2 fmt_number_body
+eol 185ff2 a1 = past the field
+eol 186002 the value
+eol 186006 d6 = low word, d2 = high word
+eol 18600c divide the high word
+eol 186010 high quotient zero: 16-bit loop
+eol 186012 remainder:low word / radix
+eol 186018 digit above 9: 'A'-'F'
+eol 186036 the value now fits in 16 bits
+eol 186056 fill the rest of the field
+func 186060 fmt_newlines
+note 186060
+| The %nN directive: write d0 CR LF pairs.
+func 18607e fmt_spaces
+note 18607e
+| The %nS directive: write d0 spaces.
+
+func 186092 console_next_output
+note 186092
+| Start the next output of a console when the current one is finished:
+| the next queued message, else the prompt if input was requested, else
+| set the console idle (state 0).  a4 = the console structure.  Saves
+| a0-a1.
+func 18609e console_next_output_body
+eol 1860a2 still outputting?
+eol 1860a8 the output queue
+eol 1860be take the first message
+eol 1860cc input requested?
+eol 1860d4 yes: output the prompt
+eol 1860da state 0: idle
+
+func 1860e2 console_start_message
+note 1860e2
+| Start the output of the message buffer a0 on the console a4: state 3,
+| output pointer to the text (+0x12), length from +0x11.
+eol 1860e2 state 3: message output
+eol 1860fe output pending
+eol 186104 enable the transmitter
+
+func 18610a console_start_prompt
+note 18610a
+| Start reading a line on the console a4: copy the prompt (+0x44, length
+| +0x43) into the line buffer and output it (state 4).  When it has been
+| sent, the transmit interrupt starts the line (state 1), which
+| overwrites the prompt in the buffer.  Saves a0-a1.
+func 186116 console_start_prompt_body
+eol 186116 state 4: prompt output
+eol 18611c clear the ^C abort flag
+eol 186144 output pending
+
+func 186150 console_enable_tx
+note 186150
+| Enable the transmitter of the console a4 (command 5: enable receiver and
+| transmitter), unless output is stopped by XOFF.
+eol 18615e command 5: Rx on, Tx on
+
+func 186166 port_restart_tx
+note 186166
+| Restart the transmitters that the ROM's transmit interrupts of the
+| non-console ports disabled (port_tx_flags): enable the channel and
+| write a NUL to it.  Used by the debugger's "g" command before the
+| interrupted program resumes.  Saves d0-d1/a0.
+func 186172 port_restart_tx_body
+eol 186172 port 7 first
+eol 18618a command 5: Rx on, Tx on
+eol 186190 send a NUL
+
+data 1861a2 1861bc byte
+label 1861a2 echo_rubout
+eol 1861a2 BS SP BS NUL, then the rubout marker 0x7f 7
+label 1861a8 prompt_debug
+eol 1861a8 debugger prompt: CR CR LF "*"
+label 1861ac prompt_open
+eol 1861ac prompt after an open location: 4 spaces
+label 1861b0 echo_ctrl_u
+label 1861b4 echo_ctrl_r
+label 1861b8 parity_mode_table
+eol 1861b8 MR1 parity bits: none, force, odd, even ?
+
+# ---------------------------------------------------------------------
+# The LANCE driver.
+# ---------------------------------------------------------------------
+
+func 1861bc lance_init
+note 1861bc
+| Set up the LANCE data structures.  The discard buffer is at 0x3200
+| below the parameter block.  The initialization block (0x18 bytes from
+| the heap, lance_init_block) gets mode 0, the station address from the
+| Ethernet address PROM (byte-swapped in pairs; also copied to
+| station_address), the logical address filter 00080008 00080008, and
+| the rings: 16 receive descriptors at 0x620 (RLEN 4) and 8 transmit
+| descriptors at 0x6a0 (TLEN 3).  Every receive descriptor points at the
+| discard buffer, owned by the LANCE, 1518 bytes; the transmit
+| descriptors are cleared.  The first time, it also allocates the
+| transmit buffer (0x5f4 bytes; lance_tx_buffer points 8 bytes in).  The
+| LANCE is stopped first.  Saves d0-d4/a0-a2.
+func 1861c8 lance_init_body
+eol 1861ce the discard buffer
+eol 1861dc RMD0 = low address, RMD1 = high
+eol 1861de RMD1 OWN
+eol 1861ee RAP = CSR0
+eol 1861f4 CSR0 STOP
+eol 186200 allocate the initialization block
+eol 186218 bugcheck 0x15: no memory
+eol 186238 MODE = 0
+eol 186242 PADR, bytes swapped in pairs
+eol 186256 LADRF, the multicast filter
+eol 186262 ring base, 8-byte aligned (0x620)
+eol 186274 RLEN = 4: 16 receive descriptors
+eol 18627e twice: receive, then transmit ring
+eol 186282 base, next, fill pointers
+eol 18628a RDRA / TDRA and the length
+eol 186292 the last descriptor
+eol 18629c TLEN = 3: 8 transmit descriptors
+eol 1862b0 RMD0/1: discard buffer, OWN
+eol 1862b6 RMD2 BCNT = -1518, RMD3 = 0
+eol 1862c6 clear the transmit descriptors
+eol 1862cc first time only:
+eol 1862da allocate the transmit buffer
+eol 1862f2 bugcheck 0x15: no memory
+
+func 186316 lance_start
+note 186316
+| Initialize and start the LANCE: stop it, give it the initialization
+| block (CSR1/CSR2), CSR3 = 4 (BSWP: byte swap, for the 68000), then
+| CSR0 = INIT|STRT|INEA, and wait briefly for the IDON interrupt
+| (lance_idon); bugcheck 0x12 if it does not come.  Then lower the
+| interrupt priority to 3 and free the initialization block.  Saves
+| d0/a0.
+func 186322 lance_start_body
+eol 18632e CSR0 STOP
+eol 186332 CSR1: init block, low address
+eol 186342 CSR2: init block, high address
+eol 18634a CSR3: BSWP
+eol 186360 CSR0: INEA|STRT|INIT
+eol 18636a wait for IDON (lance_int)
+eol 186376 bugcheck 0x12: no IDON
+eol 18638e IPL 3
+
+func 1863b0 lance_give_rx_buffer
+note 1863b0
+| Give a receive buffer to the LANCE.  4(a5) = the buffer (-0xa of the
+| buffer receives the address of its descriptor).  Starting at
+| lance_rx_fill, the buffer is put in the first descriptor whose
+| predecessor is owned by the LANCE, with OWN set, and lance_rx_fill
+| advances past it.  If lance_rx_fill reaches lance_rx_next without
+| finding one, the LANCE is stopped and restarted (sub_183e96).  Saves
+| d0/a0-a1.
+func 1863bc lance_give_rx_buffer_body
+eol 1863c6 the buffer's descriptor
+eol 1863ca BCNT = -1518
+eol 1863d0 d0 = RMD0/1 with OWN
+eol 1863dc at the first descriptor?
+eol 1863e4 the last one owned by the LANCE?
+eol 1863ee the previous one owned by the LANCE?
+eol 1863f6 no: try the next descriptor
+eol 18640e CSR0 STOP
+eol 186418 restart the LANCE
+label 18641e lance_give_rx_set
+eol 18641e give the descriptor to the LANCE
+func 186420 lance_rx_fill_advance
+note 186420
+| Advance lance_rx_fill to the next receive descriptor, wrapping at the
+| end of the ring.  a1 = the current descriptor.
+
+func 18643c lance_transmit
+note 18643c
+| Transmit a packet.  4(a5) = the packet descriptor: +0xa the number of
+| fragments, +0xc the fragments (a 16-bit length and a 32-bit address
+| each), +0x18 the completion status (set by lance_tx_done: 0 sent, -1
+| error).  If the transmitter is busy (lance_flags bit 1) the packet is
+| queued on lance_tx_queue.  Otherwise the fragments are gathered into
+| the transmit buffer (preceded by the packet address and the descriptor
+| address), padded to at least 60 bytes, the next transmit descriptor is
+| given to the LANCE (OWN|STP|ENP) and TDMD is set.  The watchdogs at
+| 0x576 and 0x578 are set to 200 and 100.  Saves d0-d2/a0-a2.
+func 186448 lance_transmit_body
+eol 186448 transmitter busy?
+eol 186452 yes: queue the packet
+eol 186478 header before the data:
+eol 186480 the packet
+eol 186482 the descriptor
+eol 18648c the number of fragments
+eol 186496 copy each fragment
+eol 1864a0 d0 = minus the total length
+eol 1864aa at least 60 bytes
+eol 1864ba TMD2 BCNT
+eol 1864ca transmit timer ?
+eol 1864d2 transmit watchdog
+eol 1864da TMD1 OWN|STP|ENP
+eol 1864e6 RAP = CSR0
+eol 1864ec CSR0 TDMD: transmit now
+
+func 18650e lance_int
+note 18650e
+| The LANCE interrupt (vector 0x5f, 0x17c; installed from the table at
+| 0x183de8).  CSR0 is kept in lance_csr0.  MERR: bugcheck 0x11.  MISS:
+| stop and restart the LANCE.  BABL and CERR are cleared together with
+| TINT.  TINT: lance_tx_done; RINT: lance_rx_done; IDON: set lance_idon.
+| Each flag is cleared by writing it back with INEA.
+eol 186516 RAP = CSR0
+eol 186522 read CSR0
+eol 18652a ERR?
+eol 186530 MERR: memory error
+eol 186536 bugcheck 0x11: LANCE memory error
+eol 18654e MISS: missed a frame
+eol 186554 CSR0 STOP
+eol 186558 restart the LANCE
+eol 18655e BABL?
+eol 186564 clear BABL
+eol 186568 clear CERR (heartbeat)
+eol 18656c TINT?
+eol 186572 clear TINT, keep INEA
+eol 186578 transmit done
+eol 18657c RINT?
+eol 186582 clear RINT, keep INEA
+eol 186586 frames received
+eol 18658a IDON?
+eol 186590 clear IDON, keep INEA
+eol 186594 tell lance_start
+
+func 1865a2 lance_int_debug
+note 1865a2
+| The LANCE interrupt while the debugger runs (installed by
+| dbg_install_vectors): clears every interrupt flag and discards all
+| traffic.  MERR: bugcheck 0x11.  MISS: stop the LANCE and set bit 6 of
+| +0x36 of the parameter block.
+eol 1865b2 read CSR0
+eol 1865c0 MERR?
+eol 1865de MISS?
+eol 1865e4 CSR0 STOP
+eol 1865ee note the stopped LANCE
+eol 1865f6 clear the flags, keep INEA
+
+func 186602 lance_rx_done
+note 186602
+| Process the received frames, from lance_rx_next to the first
+| descriptor still owned by the LANCE.  A frame in the discard buffer is
+| ignored.  A frame with an error, a multicast frame, or one not
+| addressed to station_address (counted at 0x57d) is dropped and its
+| buffer given back to the LANCE (after a BUFF error, the buffers of the
+| following descriptors as well).  A good frame goes to sub_184206 with
+| its buffer and its length less 14.  Each descriptor is then pointed at
+| the discard buffer again and given back to the LANCE.
+eol 186608 RMD0/1
+eol 18660a OWN: done
+eol 186612 a2 = the buffer
+eol 18661c the discard buffer?
+eol 186626 ERR?
+eol 18662e BUFF error?
+eol 186640 give the buffer back
+eol 186648 descriptor to the discard buffer
+eol 18664e BCNT = -1518, MCNT = 0
+eol 186678 OWN: done
+eol 186688 the discard buffer?
+eol 18669e give the buffer back
+eol 1866aa multicast destination?
+eol 1866b0 addressed to us?
+eol 1866c4 count frames for other stations
+eol 1866ce RMD3 MCNT
+eol 1866d2 less the header (14 bytes)
+eol 1866e4 hand the frame to the protocol code
+eol 1866ee descriptor to the discard buffer
+eol 1866f4 BCNT = -1518, MCNT = 0
+eol 186716 next descriptor
+
+func 18671c lance_tx_done
+note 18671c
+| Complete a transmission: at lance_tx_reclaim, if the descriptor is no
+| longer owned by the LANCE, store the status in the packet (+0x18: 0
+| sent, -1 an error such as RTRY, LCAR or LCOL), call sub_18530a with the
+| packet, clear the busy flag and send the next queued packet.  UFLO in
+| TMD3 restarts the LANCE; BUFF is bugcheck 0x14.
+eol 186722 TMD0/1
+eol 186724 not used
+eol 186728 OWN: not done yet
+eol 18673a a3 = the packet (header of the buffer)
+eol 18673e ERR?
+eol 186746 TMD3, cleared
+eol 18674e UFLO?
+eol 186754 CSR0 STOP
+eol 186758 restart the LANCE
+eol 186760 BUFF?
+eol 186766 bugcheck 0x14: transmit BUFF error
+eol 18677e status -1: error
+eol 186784 status 0: sent
+eol 1867a0 the packet's status
+eol 1867b0 tell the protocol code
+eol 1867b8 transmitter free
+eol 1867c0 a packet waiting?
+eol 1867de take it from the queue
+eol 1867f8 and send it
+
+func 186802 get_param_block
+note 186802
+| Set the parameter block pointer (0x558) from the memory-size straps,
+| as at reset: DUART 2 IP6 low 0x5ff00 (384 KB), else DUART 1 IP6 low
+| 0x7ff00 (512 KB), else 0x3ff00 (256 KB).  Returns a6 = the parameter
+| block.
+eol 186802 memory size strap
+eol 186818 memory size strap
+
+# ---------------------------------------------------------------------
+# The console debugger.
+# ---------------------------------------------------------------------
+
+func 186840 dbg_ignore_int
+note 186840
+| The handler of the vector at 0x15c while the debugger runs: ignore the
+| interrupt.
+func 186842 dbg_trace_int
+note 186842
+| The trace exception (vector 9) of the debugger.  "g" resumes the
+| program with the trace bit set, so that the instruction at the resume
+| address (which may hold a breakpoint) runs first; this handler then
+| puts the breakpoints in and clears the trace bit.  In single-step mode
+| (+0x38 bit 0 of the parameter block) it instead enters the debugger,
+| which shows "SS = address", and resumes with the trace bit set again.
+| Saves the registers in dbg_saved_regs.
+eol 186842 IPL 5
+eol 186850 put the breakpoints in
+eol 186854 clear the trace bit
+eol 186858 single-step mode?
+eol 186860 stop: enter the debugger
+eol 186864 "g" resumes here
+eol 18686e trace the next instruction too
+eol 186872 not at a breakpoint
+eol 186878 registers, perhaps changed by $
+func 186882 dbg_trace_stop
+note 186882
+| Single-step stop: record the PC of the exception frame, take the
+| breakpoints out and enter the debugger (dbg_enter_common), which
+| prints "SS = PC".  It returns (to dbg_trace_int) when "g" resumes.
+eol 186888 the PC of the exception frame
+eol 18688e for "SS = %6H"
+eol 186894 take the breakpoints out
+eol 186898 the console port (+0x36 bits 0-2)
+eol 1868aa stopped at a breakpoint
+func 1868bc dbg_breakpoint_int
+note 1868bc
+| The TRAP #0 exception (vector 32), which the breakpoint instruction
+| (0x4e40) raises.  It backs the PC of the frame up to the breakpoint,
+| finds its number (0 if it is not in the table), takes the breakpoints
+| out and enters the debugger, which prints "BK n = address".  When "g"
+| resumes, the code continues at 0x18692c and returns to the program.
+eol 1868bc IPL 5
+eol 1868ce the PC after the TRAP
+eol 1868d8 the breakpoint address
+eol 1868da resume at the breakpoint
+eol 1868e4 find it in the table
+eol 1868ec for "BK %1H = %6H"
+eol 1868f2 d3 = the breakpoint number
+eol 186900 the current breakpoint
+eol 186906 take the breakpoints out
+eol 18690a the console port (+0x36 bits 0-2)
+eol 18691c stopped at a breakpoint
+eol 18692c "g" resumes here
+
+func 186940 dbg_enter_from_int
+note 186940
+| Enter the debugger from an interrupt handler (0x1834d2).  The stack
+| holds the return address, the console port number, and the exception
+| frame of the interrupted program.  The return address is kept in
+| dbg_continuation, so that "g" resumes the handler, which then returns
+| from the interrupt.  In single-step mode one more long is expected on
+| the stack (the layout of the dbg_trace_stop path).  Does not return
+| until "g".
+eol 186940 save all registers
+eol 18694c single-step mode?
+eol 186954 drop the return address
+eol 186956 the console port
+eol 18695c resume here on "g"
+eol 18696c the exception frame: SR
+eol 186972 clear the trace bit
+eol 18697c the PC
+label 186948 dbg_enter_common
+
+func 186986 debug_enter
+note 186986
+| Enter the debugger from ordinary code (after "904 Image load complete"
+| and after a fatal bugcheck, when bit 1 of the server parameter byte at
+| 0x615 is set).  The argument on the stack is the console port number;
+| the return address is the PC shown and resumed by "g".  The debugger
+| runs at interrupt level: after the banner and the prompt the CPU waits
+| in dbg_idle_loop, and each line typed is handled by dbg_line_handler,
+| called from the console transmit interrupt.  The ROM vectors for the
+| console are installed on the given port with the factory port
+| settings, unless +0x36 bit 7 says the console is already set up.
+eol 186992 save all registers
+eol 18699e the console is already set up
+eol 1869a4 no handler to resume
+eol 1869aa the PC: the return address
+eol 1869b0 the console port
+label 1869b2 dbg_enter_tail
+eol 1869b2 the SP of the program
+eol 1869b8 the debugger's vectors
+eol 1869be all ports: factory settings
+eol 1869ce set up the console on port d2
+eol 1869d8 +0x36 bits 0-2: the console port
+eol 1869e2 the debugger's console
+eol 1869f2 single-step mode?
+eol 186a02 "SS = PC"
+eol 186a22 stopped at a breakpoint?
+eol 186a32 "BK n = address"
+eol 186a50 clear the line buffer
+eol 186a54 breakpoints are set up
+eol 186a5a the prompt "*"
+eol 186a6e read a command line
+eol 186a7c enable all interrupts
+label 186a80 dbg_idle_loop
+eol 186a80 wait; everything runs in interrupts
+
+func 186a88 dbg_line_handler
+note 186a88
+| Act on a line typed at the debugger's "*" prompt; called by the console
+| transmit interrupt with the console structure on the stack and a4 = the
+| console.  While a location is open (+0x37 bit 2 of the parameter
+| block), an empty line ending in CR closes it, LF opens the next, ESC
+| follows the pointer (long mode); otherwise the line is a new value to
+| deposit.  Else the first character, in either case, selects a command
+| from debug_command_chars, called with a1 = the rest of the line.  After
+| the command: "g" resumes the program (dbg_resume); a dump continues by
+| itself; otherwise the prompt is set and another line is read.  Errors
+| print ">>CE" (unknown command or syntax) or ">>RE" (a bad hex digit, a
+| number above 7, or an address outside the RAM).
+eol 186a88 IPL 5
+eol 186a8c return into the interrupt handler
+eol 186a92 drop the argument
+eol 186a94 the line buffer
+eol 186a9a a location is open?
+eol 186aa2 ESC: follow the pointer
+eol 186ab8 CR: close the location
+eol 186ac4 LF: the next location
+eol 186ad0 a value: deposit it
+eol 186ad8 lowercase
+eol 186adc 10 commands
+eol 186af2 unknown command: ">>CE"
+eol 186b02 the command routine
+eol 186b08 "g": resume the program?
+eol 186b10 a dump in progress?
+eol 186b1a set the prompt
+eol 186b2e read the next line
+eol 186b36 back to the interrupt handler
+label 186b3e dbg_resume
+eol 186b44 keep the console transmitter?
+eol 186b50 command 9: Rx on, Tx off
+eol 186b5c IPL 1
+eol 186b60 the program's registers and SP
+eol 186b68 frame: the PC
+eol 186b6e trace the first instruction
+eol 186b76 frame: the SR
+eol 186b7c entered from a handler?
+eol 186b84 frame: resume the handler first
+eol 186b8e the console interrupt rte resumes the frame
+
+func 186b96 dbg_cmd_breakpoint
+note 186b96
+| The "b" command.  "bN address" sets breakpoint N (0-7) at the address
+| (up to 6 hex digits, made even), keeping the instruction word there;
+| "bcN" clears breakpoint N, restoring its instruction; "bc" alone clears
+| all eight.  The breakpoint table is at +0 of the parameter block (8
+| addresses, -1 = none), the saved instruction words at +0x24.
+eol 186b96 the saved instruction words
+eol 186ba0 "bc": clear
+eol 186ba6 the breakpoint number
+eol 186bae then a space
+eol 186bba a0 = its saved word
+eol 186bbe 6 hex digits
+eol 186bd2 in the RAM?
+eol 186be2 keep the instruction word
+eol 186be4 the breakpoint table
+eol 186bf0 set the breakpoint
+eol 186bf4 "bc" alone?
+eol 186c00 clear breakpoints 0 to 7
+eol 186c12 "bcN": clear one
+
+func 186c18 dbg_cmd_close
+note 186c18
+| The "-" command, and CR on an open location: close the location (clear
+| the mode flags +0x37 and the long mode +0x38 bit 1).
+
+func 186c24 dbg_cmd_dump
+note 186c24
+| The "d" command: "d start end" dumps memory from start to end (up to 6
+| hex digits each, start made even) in 16-bit words, 8 to a line, with
+| the address and the characters (21-7e, else ".").  Each line is
+| printed by the completion routine of the previous message
+| (dbg_dump_continue), so the dump runs from the console transmit
+| interrupt; ^C stops it.
+eol 186c34 6 hex digits
+eol 186c36 a space ends the number
+eol 186c44 the start address
+eol 186c4e even
+eol 186c68 the end address
+eol 186c7c the start in the RAM?
+eol 186c8e the end in the RAM?
+eol 186c98 completion: dbg_dump_continue
+eol 186ca4 "%N %6H  ": the address
+eol 186cc2 a dump is in progress
+entry 186cca dbg_dump_continue
+note 186cca
+| The completion routine of the messages of a dump: free the message (a0)
+| and print the next line: up to 8 words " %4H ", then the characters
+| (dbg_dump_ascii), and the next address with this routine again.  At the
+| end the last line is padded, and the prompt is output.  ^C (+0x3c bit
+| 4 of the console) stops the dump.
+eol 186cca the heap
+eol 186ce4 free the message
+eol 186cee ^C typed?
+eol 186cf8 8 words per line
+eol 186d04 in the RAM?
+eol 186d24 " %4H "
+eol 186d54 past the end?
+eol 186d62 the characters of the line
+eol 186d66 next line: address, this routine
+eol 186d6a the last line:
+eol 186d78 pad a missing word
+eol 186da4 the characters of the line
+label 186da8 dbg_dump_done
+eol 186da8 the dump is over
+eol 186db2 clear the line buffer
+eol 186dc6 read the next command
+
+func 186dd0 dbg_cmd_register
+note 186dd0
+| The "$" command: open a register.  "$aN" and "$dN" (N 0-7) show the
+| saved register "AN = value" or "DN = value" and open it for a long
+| deposit; "$s" shows and opens the SR; "$b" lists the breakpoints
+| "BK N = address", one more on each LF.
+eol 186dd0 not a memory location
+eol 186ddc a location to deposit
+eol 186de4 "$a": address register
+eol 186df2 its saved value
+eol 186dfe 0xa prints as "A"
+eol 186e0c "$d": data register
+eol 186e26 0xd prints as "D"
+eol 186e34 "$s": the SR
+eol 186e48 a long deposit at 0x400 sets the SR
+eol 186e60 "%N SR = %4H"
+eol 186e7e location open
+eol 186e86 "$b": breakpoints
+eol 186e92 listing the breakpoints
+eol 186ea2 from breakpoint 0
+eol 186eb8 "%N %1H%1H = %8H"
+eol 186ed6 location open
+eol 186edc deposit into the saved register
+
+func 186ee4 dbg_cmd_examine
+note 186ee4
+| The "e" command: open a memory location and show it.  "e address" opens
+| a word, "eb address" a byte, "e@ address" the long at the address held
+| in the long at the given address (long mode: ESC then follows the
+| pointer in the open location).  Up to 6 hex digits.  Then: a value
+| deposits it, LF opens the next location, CR closes.
+eol 186ee4 a memory location
+eol 186eec "e@": long, indirect
+eol 186f00 long mode
+eol 186f12 "eb": byte
+eol 186f28 byte mode
+eol 186f2e 6 hex digits
+eol 186f30 a location to deposit
+eol 186f36 location open
+eol 186f4e long mode?
+eol 186f56 in the RAM?
+eol 186f6a follow the pointer
+eol 186f7a byte mode?
+eol 186f82 no: even address
+eol 186f8c show it
+
+func 186f98 dbg_cmd_go
+note 186f98
+| The "g" command: "g address" resumes at the address; "g" alone resumes
+| at the saved PC (or restarts the ROM at 0x18011c if +0x36 bit 5 is
+| set).  It puts the breakpoints in, restores the original instruction
+| at the breakpoint just hit (the trace exception puts it back), restarts
+| the ports' transmitters, and restores the vectors saved on entry.
+| dbg_line_handler then resumes the program (dbg_resume).
+eol 186f9e "g address"
+eol 186fa4 "g" alone
+eol 186fbe the new PC
+eol 186fd8 restart the ROM
+eol 186fe2 resume the program
+eol 186fee put the breakpoints in
+eol 186ff8 stopped at a breakpoint?
+eol 187008 its number
+eol 187028 its own instruction for now
+eol 18702a restart the ports' transmitters
+eol 18703a restore the vector at 0x15c
+eol 18704a the transmit vectors
+eol 187058 the receive vectors
+eol 18705e and the LANCE vector
+
+func 187068 dbg_open_indirect
+note 187068
+| ESC on an open location, long mode only: open the location whose
+| address is in the open long (24 bits, made even) and show it.  Without
+| long mode, ">>CE".
+eol 187078 the open long
+eol 187086 24 bits, even
+func 1870a8 dbg_open_next
+note 1870a8
+| LF on an open location, and the "*" command: open and show the next
+| memory location (by 1, 2 or 4 bytes), or show the next breakpoint of a
+| "$b" listing; otherwise close the location.
+eol 1870a8 a memory location?
+eol 1870b0 still open?
+eol 1870b8 byte mode: +1
+eol 1870c0 long mode: +4
+eol 1870ec listing breakpoints?
+
+func 187106 dbg_cmd_registers
+note 187106
+| The "r" command: print the saved registers, A0-A7, D0-D7, SR and PC.
+
+func 1871c6 dbg_cmd_step
+note 1871c6
+| The "s" command: single-step mode on (+0x38 bit 0); each "g" then runs
+| one instruction and shows "SS = PC".
+func 1871ce dbg_cmd_nostep
+note 1871ce
+| The "n" command: single-step mode off.
+
+func 1871d6 dbg_hex_digit
+note 1871d6
+| Convert the hex digit d7 (0-9, a-f, A-F) to its value in d7, carry
+| clear; otherwise print ">>RE" and return carry set.
+eol 1871fc clear the carry (and N, T)
+
+func 187208 dbg_clear_line_buffer
+note 187208
+| Fill the first 33 bytes of the console line buffer (+0x5c of a4) with
+| "0".
+
+func 187220 dbg_clear_breakpoint
+note 187220
+| Clear the breakpoint whose number is the character d7: write its saved
+| instruction word back and mark it unused (-1).  Carry set on a bad
+| number.
+eol 18722c the saved word
+eol 187238 the breakpoint address
+eol 187242 restore the instruction
+eol 187244 unused
+
+func 18724c dbg_dump_ascii
+note 18724c
+| Print the characters of the dump line that ends at dbg_dump_addr: the
+| 16 bytes before it, 21-7e as they are and others as ".", as "  %L".
+| d1 = the number of words missing from the line (their characters are
+| not printed).  Saves all registers.
+eol 18725c the start of the line
+eol 18726c the length of the counted string
+eol 187272 printable?
+eol 187282 no: "."
+
+func 1872c2 dbg_parse_bp_number
+note 1872c2
+| Convert the character d7 to a breakpoint number 0-7: a5 = 2 * the
+| number, carry clear; otherwise ">>RE" (or ">>CE"), carry set.
+
+func 1872de dbg_show_next_bp
+note 1872de
+| Show the next breakpoint of a "$b" listing (dbg_bp_index), "BK n =
+| address", and advance.  After breakpoint 7 the listing ends.
+eol 1872de nothing to deposit
+eol 1872f2 the last one
+eol 187304 its address
+
+func 187354 dbg_insert_breakpoints
+note 187354
+| Put the breakpoints in: for each breakpoint in use, keep the
+| instruction word at its address (unless it is already the breakpoint
+| instruction) and write TRAP #0 (0x4e40) there.  Saves d0.
+eol 187364 unused?
+eol 187374 already a breakpoint?
+eol 18737a keep the instruction
+eol 18737c TRAP #0
+
+func 18738e dbg_parse_reg_number
+note 18738e
+| Read a register number 0-7 from (a1)+: dbg_args_1 = the number, a1 = 4
+| * the number.  Carry set on a bad digit.
+
+func 1873a8 dbg_remove_breakpoints
+note 1873a8
+| Take the breakpoints out: write each saved instruction word back.
+
+func 1873ca dbg_error_ce
+note 1873ca
+| Print the error ">>CE" (command error ?), close any open location, and
+| return carry set.
+eol 1873ca ">>CE"
+func 1873d6 dbg_error_re
+note 1873d6
+| Print the error ">>RE" (range error ?), close any open location, and
+| return carry set.
+eol 1873d6 ">>RE"
+label 1873e0 dbg_error
+eol 1873f4 terminates the string
+eol 187424 carry set
+
+func 18742a dbg_parse_hex
+note 18742a
+| Read a hex number of at most d2 digits from (a1)+, ended by CR, LF,
+| ESC, or a space if +0x37 bit 6 is set (after d2 digits the next
+| character is skipped).  Returns the value in dbg_number (a long),
+| carry clear; carry set after ">>RE" for a bad digit.
+eol 18742c the digits, one per byte
+eol 18743a a space ends the number?
+eol 18745a keep the digit
+eol 187460 skip the separator
+eol 18746e clear the 8 nibbles
+eol 187472 right-justify the digits
+eol 187498 pack two digits per byte
+
+func 1874a8 dbg_install_vectors
+note 1874a8
+| Install the debugger's vectors, keeping the old ones: 0x15c (ignored),
+| trace (0x24), TRAP #0 (0x80), the LANCE (0x17c, lance_int_debug).  Take
+| out the breakpoints if they are set up (+0x36 bit 3); otherwise clear
+| the breakpoint table.  Save the 16 serial vectors (0x120-0x13c,
+| 0x1a0-0x1bc) for "g", and clear the mode flags.
+eol 1874b4 keep the vector at 0x15c
+eol 1874b6 and ignore it
+eol 1874c2 trace
+eol 1874ce TRAP #0: breakpoints
+eol 1874da keep the LANCE vector
+eol 1874e0 LANCE: discard everything
+eol 1874e6 breakpoints set up?
+eol 1874ee take them out
+eol 1874fa no breakpoints
+eol 18751e save the transmit vectors
+eol 18752c save the receive vectors
+
+func 18753e dbg_deposit
+note 18753e
+| Deposit the value typed (up to 8 hex digits) in the open location: a
+| byte, word or long in memory, or a long in a saved register.  Then
+| act on the line's terminator: CR closes, LF opens the next location,
+| ESC follows the pointer.  A deposit into a register closes it.
+eol 187540 a location to deposit?
+eol 187552 the open location
+eol 187558 memory?
+eol 187560 long mode
+eol 187570 byte mode?
+eol 187578 word
+eol 187586 the terminator of the line
+eol 1875b8 a register: deposit the long
+
+func 1875d2 dbg_show_location
+note 1875d2
+| Show the open memory location dbg_location: "address = value", as a
+| byte, word or long by the mode.
+eol 1875d2 in the RAM?
+eol 1875e2 "%N %6H = "
+eol 18760e byte mode?
+eol 187618 long mode?
+eol 187628 "%8H" reads the long itself
+eol 187648 word
+eol 187676 byte
+
+func 1876a4 dbg_set_prompt
+note 1876a4
+| Set the console prompt: four spaces while a location is open, else the
+| debugger prompt CR CR LF "*".  Saves d0-d1/a1/a4.
+eol 1876b8 a location open?
+
+func 1876e0 dbg_check_address
+note 1876e0
+| Check dbg_location: with 384 KB of RAM (DUART 2 IP6 low), an address
+| from 0x60000 to 0x7ffff prints ">>RE" and returns carry set; anything
+| else, ROM and I/O included, is allowed (carry clear).
+eol 1876e0 above the RAM: allowed
+eol 1876ee 384 KB?
+
+label 187714 debug_command_handlers
+note 187714
+| The debugger's command routines, in the order of debug_command_chars:
+| b breakpoint, d dump, e examine, g go, r registers, $ open a register,
+| s single step on, n single step off, * next location, - close.
+
+# ---------------------------------------------------------------------
+# The debugger formats and the messages.
+# ---------------------------------------------------------------------
+
+data 187746 187e10 ascii
+note 187746
+| The formats of the debugger and the messages of the ROM, for
+| console_printf.  The messages are printed by sub_184f0c, which supplies
+| the "%A" prefix argument.
+label 187746 fmt_dbg_error
+label 18774d fmt_dbg_dump_address
+label 187756 fmt_dbg_word
+label 18775c fmt_dbg_location
+label 187766 fmt_dbg_byte
+label 18776b fmt_dbg_long
+label 18776f fmt_dbg_dump_pad
+label 187776 fmt_dbg_dump_ascii
+label 18777b fmt_dbg_step
+label 187788 fmt_dbg_breakpoint
+label 187798 fmt_dbg_regs_a0
+label 1877bf fmt_dbg_regs_a4
+label 1877e6 fmt_dbg_regs_d0
+label 18780d fmt_dbg_regs_d4
+label 187834 fmt_dbg_sr_pc
+label 187849 fmt_dbg_register
+label 187859 fmt_dbg_sr
+label 187866 msg_901_initializing_decserver
+label 1878b8 msg_901_initializing_decrouter
+label 18790a msg_920_parameter_checksum_port
+label 187938 msg_921_factory_parameters_port
+label 18796e msg_922_port_hardware_error
+label 187996 msg_923_port_disabled
+label 1879bc msg_930_server_parameters_checksum
+label 1879e6 msg_931_factory_server_parameters
+label 187a16 msg_932_hardware_revision_checksum
+label 187a48 msg_935_service_checksum
+label 187a78 msg_936_service_disabled
+label 187a9c msg_941_transceiver_loopback
+label 187ac0 msg_942_load_not_attempted
+label 187ae2 msg_950_troubleshooting
+label 187b1a msg_943_transceiver_heartbeat
+label 187b3e msg_944_check_transceiver_type
+label 187b76 msg_924_modem_signal_error
+label 187b9e msg_925_data_leads_only
+label 187bd2 msg_951_retry_decserver
+label 187c0a msg_951_retry_decrouter
+label 187c42 msg_902_waiting_for_load
+label 187c62 msg_905_waiting_for_dump
+label 187c82 msg_host_address
+label 187ca6 msg_904_load_complete
+label 187cc4 msg_907_dump_complete
+label 187ce0 msg_912_load_timeout
+label 187d00 msg_914_dump_timeout
+label 187d20 msg_913_fatal_bugcheck
+label 187d62 msg_915_transmission_failure
+label 187d92 msg_908_resetting_console
+label 187db6 msg_916_invalid_image
+label 187de0 str_loading_from
+label 187dee str_dumping_to
+label 187dfa str_local_prefix
+label 187e04 str_903
+label 187e0a str_906
+
+data 187e10 187ffc byte
+label 187e10 rom_fill
+eol 187e10 unused, 0xff up to the CRC

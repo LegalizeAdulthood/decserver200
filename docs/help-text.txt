@@ -1,0 +1,2158 @@
+DECserver 200 HELP text, extracted from PR0801ENG.SYS by an in-house tool
+(the topic number is the index in the topic table at 0x212dc)
+
+========================================================================
+Topic 0 (0x214cc)
+========================================================================
+              HELP
+              **********            Help Screens Copyright 1988, 1989           **********
+                                      Digital Equipment Corporation
+
+              The online HELP  facility  allows  you  to  access  reference  and  tutorial
+              information about the DECserver 200.   Choose one of the following  options:
+
+              o Enter TUTORIAL to see a succession of HELP frames  with  "getting
+                started" information on basic DECserver functions (for beginners)
+
+              o Enter HELP for full information on how to use the  HELP  facility
+
+              o Choose a HELP topic from the following list:
+
+        BACKWARDS                  HELP                       REMOVE
+        BROADCAST                  INITIALIZE                 RESUME
+        CLEAR                      LIST                       SET
+        CONNECT                    LOCK                       SHOW
+        DEFINE                     LOGOUT                     TEST
+        DISCONNECT                 MONITOR                    ZERO
+        FORWARDS                   PURGE
+
+========================================================================
+Topic 1 (0x218aa)
+========================================================================
+              BACKWARDS
+              BACKWARDS lets  you  resume  your  'previous'  service  session  -  the
+              session with the next lower session number than the current session. If
+              your current session is session  one,  the  session  with  the  highest
+              session number will be resumed.
+
+              BACKWARDS
+
+              If you have only one active session, that session resumes.
+
+========================================================================
+Topic 2 (0x219fe)
+========================================================================
+            BROADCAST
+            Use BROADCAST to send  a  message  to  other  DECserver  ports.   Your
+            message  appears  at  the  destination port device unless BROADCAST is
+            disabled for the port or the port device does not currently have local
+            access.
+
+        BROADCAST {ALL           } {"message-text"}
+                  {PORT port-list} { message-text }
+    BROADCAST PORT port-number {"message-text"}
+                               { message-text }
+
+            The message-text may contain up to 115 keyboard  characters.   If  you
+            enclose it in quotation marks ("), it is broadcast exactly as you type
+            it.  If not, the server sends it in uppercase characters.
+--- subtopics ---
+PORT
+
+========================================================================
+Topic 3 (0x21c5f)
+========================================================================
+        CLEAR/PURGE
+        CLEAR or PURGE is used with the keyword SERVICE to delete  local  services  from
+        the server's operational (CLEAR) or permanent (PURGE) database.
+
+        {CLEAR} SERVICE [service-name]
+        {PURGE}         [LOCAL       ]
+
+        service-name    is the name of a local service offered by your server
+
+        LOCAL           specifies that all local services are deleted
+
+========================================================================
+Topic 4 (0x21dbb)
+========================================================================
+              CONNECT
+              Use this command to establish sessions with services offered by service nodes on
+              the local network.
+
+              With CONNECT you normally specify only a service-name to establish a connection.
+              A service-name is required unless you wish to connect to  the  port's  preferred
+              service.
+
+              You can also specify combinations of the service-name,   a service node,  and  a
+              destination port on a service node.
+
+        CONNECT [PORT number] {service-name                                         }
+                              {service-name [NODE node-name]                        }
+                              {service-name [NODE node-name] [DESTINATION port-name]}
+--- subtopics ---
+DESTINATION       NODE       PORT
+
+========================================================================
+Topic 5 (0x22099)
+========================================================================
+            DEFINE
+              Use DEFINE commands to change characteristics stored in the server's
+              permanent database.
+
+              DEFINE [PORT   ] characteristic(s)
+               [SERVICE]
+               [SERVER ]
+--- subtopics ---
+PORT      SERVER    SERVICE
+
+========================================================================
+Topic 6 (0x22166)
+========================================================================
+              
+DISCONNECT
+              Use DISCONNECT to terminate service sessions.
+
+        DISCONNECT [PORT port-number] [SESSION session-number]
+                                      [ALL                   ]
+--- subtopics ---
+ALL        PORT          SESSION
+
+========================================================================
+Topic 7 (0x22249)
+========================================================================
+              FORWARDS
+              Use this command to resume your 'next' service session  -  the  session
+              with the next higher session number than the current session.  If  your
+              current session is already the highest session number, session one will
+              be resumed.
+
+              FORWARDS
+
+              If you have only one active session, that session resumes.
+
+========================================================================
+Topic 8 (0x22387)
+========================================================================
+              HELP
+              HELP gives you on-line information about  DECserver  commands.   HELP  lets  you
+              progress through a series of menus or enter specific HELP topics.
+
+              HELP [topic] [subtopic(s)]
+
+              Specify a topic or subtopic(s) when you need information about specific parts of
+              commands (e.g., HELP SHOW PORTS ACCESS).
+--- page break ---
+
+              The following conventions are used in the HELP descriptions:
+
+              o Slashes (/) in the title for a HELP topic mean that the text applies  to  more
+                than one command or optional keyword.
+
+              o Lowercase words in command syntax (for example, port-name) mean that you enter
+                a value from a list of possible values.
+
+              o Upper case keywords in command syntax (for example, SET PORT)  mean  that  you
+                enter these keywords as shown.
+
+              o Brackets around a keyword or value, for example,  [LOCAL],  indicate  options.
+                Choose one and only one option.
+
+              o Braces around keywords or values, for example, {DYNAMIC}, mean you must choose
+                one and only one of the included words.
+--- page break ---
+
+              You may perform any of the following actions while using online HELP:
+
+              o Type a question mark (?) to  any  help  prompt  to  redisplay  the  HELP  text
+                associated with that prompt.
+
+              o Press the RETURN key to return to the previous (sub)topic level.  If  you  are
+                at the Topic?  prompt level, you will return to the Local>  prompt.
+
+              o Enter a (sub)topic keyword at the continuation prompt, resulting in the  frame
+                associated with that keyword.
+
+              o Enter <CTRL/Z>  to exit HELP from any prompt or level.
+
+              You may abbreviate any topic keyword following the same rules set forth for  the
+              DECserver's local mode command language.
+
+========================================================================
+Topic 9 (0x229f1)
+========================================================================
+        
+INITIALIZE
+        Use INITIALIZE to reboot your DECserver.  INITIALIZE disconnects all active port
+        sessions, starts the server self-test and down-line loads the  server  software.
+
+        INITIALIZE [DELAY mins] [DISABLE] [DIAGNOSE {BRIEF } [COUNT n]]
+                                                    {FULL  } [LOOP   ]
+                                                    {NORMAL}
+--- subtopics ---
+CANCEL    COUNT    DELAY    DIAGNOSE    DISABLE    LOOP
+
+========================================================================
+Topic 10 (0x22b41)
+========================================================================
+              LOCK
+              Use this command to lock your terminal,  protecting  your  sessions  from  being
+              accessed by other users.
+
+              LOCK
+
+              When you issue LOCK,  you  must  enter a  password  twice,  once  to  the  'Lock
+              Password>' and once to the 'Verification>' prompts.  To  unlock  your  terminal,
+              enter the same password to the 'Unlock Password>' prompt.
+
+              The password is a string of 1 to 6 keyboard characters.
+
+========================================================================
+Topic 11 (0x22cd9)
+========================================================================
+              LOGOUT
+        Use  LOGOUT to log out a DECserver port.  LOGOUT  disconnects  all  that port's
+        sessions,  and  resets the port's characteristics from the  permanent database.
+        The  exception  is when you  omit  the  PORT  keyword,  and  your  own port has
+        MULTISESSIONS set to ENABLED, in which case LOGOUT simply  closes  your current
+        terminal session. Use LOGOUT PORT to perform a full  logout with  MULTISESSIONS
+        ENABLED.
+
+        LOGOUT [PORT          ]
+               [PORT ALL      ]
+               [PORT port-list]
+--- subtopics ---
+Use LOGOUT to log out of the DECserver. LOGOUT disconnects all  your  sessions,
+      and resets your port characteristics from the permanent database. The exception
+      is when your port has MULTISESSIONS set to ENABLED, in which case LOGOUT simply
+      closes your current terminal session.  Use LOGOUT PORT to perform a full logout
+      with MULTISESSIONS ENABLED.
+
+      LOGOUT [PORT]
+--- subtopics ---
+PORT
+
+========================================================================
+Topic 12 (0x23038)
+========================================================================
+        MONITOR
+        Use MONITOR commands  to  display  continuously-updated  DECserver  information.
+        Type  any  character  to  stop a monitor display.  The MONITOR displays have the
+        same format as corresponding SHOW displays.
+
+        MONITOR option
+
+        The option value is the topic about which you need information.
+
+        Additional HELP is available for the MONITOR options:
+
+        NODES     PORTS     QUEUE     SERVER    SERVICES  SESSIONS  USERS
+
+========================================================================
+Topic 13 (0x231e0)
+========================================================================
+        REMOVE
+        REMOVE is used with the keyword QUEUE for deleting entries in the server  queue.
+        You  can remove the entries by number, from particular nodes, for specific local
+        services, or all entries.
+
+        REMOVE QUEUE {ALL                 }
+                     {ENTRY entry-number  }
+                     {NODE node-name      }
+                     {SERVICE service-name}
+--- subtopics ---
+ALL         ENTRY       NODE        SERVICE
+
+========================================================================
+Topic 14 (0x23333)
+========================================================================
+              RESUME
+              Use this command to resume a session when you are in local mode.   If you do not
+              specify a session number, your current session resumes.
+
+              RESUME [SESSION number]
+--- subtopics ---
+SESSION
+
+========================================================================
+Topic 15 (0x233ed)
+========================================================================
+              SET
+              Use SET commands to change characteristics and options stored  in  the  server's
+              operational database.
+
+        SET [SERVER    ]
+            [SERVICE   ]
+            [PRIVILEGED]
+            [PORT      ]
+            [SESSION   ]
+--- subtopics ---
+SET [PRIVILEGED]
+          [PORT      ]
+          [SESSION   ]
+--- subtopics ---
+PORT      PRIVILEGED     SESSION
+
+========================================================================
+Topic 16 (0x23533)
+========================================================================
+              SHOW
+              Use SHOW commands to display current status or  information  from  the  server's
+              operational database.
+
+              SHOW option
+
+              The option value is the topic about which you need information.
+
+              Additional HELP is available for the SHOW options:
+
+        NODES     PORTS     QUEUE     SERVER    SERVICES  SESSIONS  USERS
+
+========================================================================
+Topic 17 (0x2370b)
+========================================================================
+              LIST
+              Use the LIST command to display information from the permanent database.
+
+              LIST option
+
+              The option value is a topic about which you need information.
+
+              Additional HELP is available for the LIST options:
+
+   PORTS     SERVICES
+
+========================================================================
+Topic 18 (0x23848)
+========================================================================
+              TEST
+        The TEST commands let you  check  a  port  device,  Ethernet  physical
+        connections, and connections to services.
+      The TEST command lets you check your terminal for proper operation.
+
+              TEST test-type
+
+        Additional HELP is available on these test-types:
+
+        LOOP        PORT        SERVICE
+
+========================================================================
+Topic 19 (0x239a2)
+========================================================================
+        ZERO
+        ZERO is used with the keyword COUNTERS to reset DECserver counters  to
+        zero.
+
+        ZERO COUNTERS [ALL           ]
+                      [NODE node-name]
+                      [PORT port-list]
+
+        ZERO COUNTERS by default resets only server counters.
+--- subtopics ---
+ALL       NODE      PORT
+
+========================================================================
+Topic 20 (0x23a8d)
+========================================================================
+            BROADCAST PORT@/ALL\
+            PORT port-number    specifies which port receives the broadcast  message
+
+========================================================================
+Topic 21 (0x23b30)
+========================================================================
+              CONNECT DESTINATION/NODE
+        PORT port-number         specifies which local server  port  will  be  connected
+                                 to the service
+
+              DESTINATION port-name    lets  you  specify  a  target  port  on  the  specified
+                                       node, or the local server if node is omitted
+
+              NODE node-name           specifies a particular service node to which to connect
+
+========================================================================
+Topic 22 (0x23c7e)
+========================================================================
+              ^DEFINE/\SET PORT
+            Use DEFINE PORT to change the port characteristics that  take  effect  when  the
+            port  is  next  logged in.  Use SET PORT to change the port characteristics that
+            you wish to take effect immediately,  but only stay in effect until port logout.
+
+        {DEFINE} PORT [ALL      ] port-characteristic(s)
+        {SET   }      [port-list]
+    {DEFINE} PORT port-characteristic(s)
+    {SET   }
+  SET PORT port-characteristic(s)
+
+      port-characteristic(s)      are one or more port characteristics options
+        ALL & port-list           determines whether the command affects all ports
+                                  or a specific list of ports.
+
+              Additional HELP is available for the port-characteristics:
+
+        ACCESS             DEDICATED SERVICE      INTERRUPTS         PREFERED SERVICE
+        ALTERNATE SPEED    DIALUP                 LIMITED VIEW       QUEUING
+        AUTHORIZED GROUPS  DSRLOGOUT              LOCAL SWITCH       REMOTE MODIFICATION
+        AUTOBAUD           DTRWAIT                LOSS NOTIFICATION  RING
+        AUTOCONNECT        FLOW CONTROL           MESSAGE CODES      SECURITY
+        AUTOPROMPT         {INPUT } FLOW CONTROL  MODEM CONTROL      SESSION LIMIT
+        BACKWARD SWITCH    {OUTPUT}               MULTISESSIONS      {INPUT } SPEED
+        BREAK              FORWARD SWITCH         NAME               {OUTPUT}
+--- page break ---
+BROADCAST          GROUPS                 ON-DEMAND LOADING  SIGNAL CHECK
+        CHARACTER SIZE     INACTIVITY LOGOUT      PARITY             TYPE
+                                                  PASSWORD           USERNAME
+
+========================================================================
+Topic 23 (0x24333)
+========================================================================
+        DEFINE/SET SERVER
+        Use DEFINE SERVER to change the server characteristics that take effect when you
+        next initialize the server.  Use SET SERVER to change the server characteristics
+        that you wish to have take effect immediately.
+
+        {DEFINE} SERVER server-characteristic(s)
+        {SET   }
+
+        Additional HELP is available for the server-characteristics:
+
+        ANNOUNCEMENTS     IDENTIFICATION        MULTICAST TIMER         PROMPT
+        BROADCAST         INACTIVITY TIMER      NAME                    QUEUE LIMIT
+        CIRCUIT TIMER     KEEPALIVE TIMER       NODE LIMIT              RETRANSMIT LIMIT
+        CONSOLE           LOCK                  NUMBER                  SERVICE GROUPS
+        DUMP              LOGIN PASSWORD        PASSWORD LIMIT          SESSION LIMIT
+        HEARTBEAT         MAINTENANCE PASSWORD  PRIVILEGED PASSWORD     SOFTWARE
+
+========================================================================
+Topic 24 (0x245ef)
+========================================================================
+        DEFINE/SET SERVICE
+        Services offered by your server are called  local  services.   Local  users  and
+        users  on other terminal servers can connect to your local services.  Use DEFINE
+        SERVICE and SET SERVICE to set up local services.
+
+        DEFINE SERVICE modifies the local service  characteristics  which  do  not  take
+        effect  until  the  server initializes.  SET SERVICE changes the characteristics
+        that take effect immediately.
+
+        {DEFINE} SERVICE service-name service-characteristics
+        {SET   }
+
+        service-name specifies the name of the local service
+
+        Additional HELP is available for the service-characteristics:
+
+        CONNECTIONS    IDENTIFICATION     PASSWORD       PORTS      QUEUE
+
+========================================================================
+Topic 25 (0x24898)
+========================================================================
+              DISCONNECT ALL/SESSION
+              ALL                       specifies disconnection of all sessions
+
+        PORT port-list            specifies which local server port to disconnect
+
+              SESSION session-number    specifies a particular session to disconnect
+
+========================================================================
+Topic 26 (0x24970)
+========================================================================
+        >INITIALIZE BRIEF/CANCEL/COUNT/DELAY/DIAGNOSE/DISABLE/FULL/LOOP
+        CANCEL-the INITIALIZE CANCEL command cancels a delayed initialization.
+
+        COUNT n-allows the self-test to repeat n times (n=1 to 32767; 1 is the default).
+
+        DELAY minutes-postpones the start of initialization. The range is 0 to 1440
+        minutes.  The default is 1.
+
+        DIAGNOSE BRIEF-executes the self-test internal to the server unit.  BRIEF is the
+        default.
+
+        DIAGNOSE FULL-executes a self-test that includes an in-depth memory test.
+
+        DISABLE-inhibits the CONNECT command following initialization.
+
+        LOOP-lets the self-test repeat until you power-off the server.
+
+========================================================================
+Topic 27 (0x24be9)
+========================================================================
+              LOGOUT PORT
+        PORT                    specifies a full logout for your own port, regardless of
+                                the current MULTISESSIONS characteristic setting.
+
+        PORT ALL                specifies a full logout for all ports. The current port
+                                will not be logged out.
+
+        PORT port-list          specifies a list of ports to be logged out. If the
+                                current port is specified it will not be logged out.
+
+========================================================================
+Topic 28 (0x24e23)
+========================================================================
+        #REMOVE QUEUE ALL/ENTRY/NODE/SERVICE
+        ALL                     specifies all queue entries
+
+        ENTRY entry-number      specifies a particular entry
+
+        NODE node-name          specifies all entries from a particular node
+
+        SERVICE service-name    specifies all entries  queued  for  a  particular  local
+                                service
+
+        The SHOW QUEUE display shows you the queue entries.
+
+========================================================================
+Topic 29 (0x24f7c)
+========================================================================
+              RESUME SESSION
+              SESSION session-number           lets you specify the session to resume
+
+              SHOW SESSIONS lists your sessions.
+
+========================================================================
+Topic 30 (0x24ff6)
+========================================================================
+              SET SESSION
+              Use SET SESSION to specify the amount of  data  transparency  for  your  current
+              session.  Normally an interactive terminal requires nontransparency, which means
+              that the server responds to  the  server  switches  and  XON/XOFF  flow  control
+              characters.   In contrast, personal computers involved in file transfers require
+              transparency, and these special characters must be  disabled  for  the  session.
+              SET SESSION creates data transparency for the current session.
+
+              SET SESSION {INTERACTIVE}
+                          {PASSALL    }
+                          {PASTHRU    }
+--- subtopics ---
+INTERACTIVE         PASSALL        PASTHRU
+
+========================================================================
+Topic 31 (0x25242)
+========================================================================
+              SET NOPRIVILEGED/PRIVILEGED
+              Use the SET PRIVILEGED command to gain privileged status for a port.   More
+              than one port at time can be privileged.
+
+              After you enter SET PRIVILEGED,  the  server  prompts  you  for  the  privileged
+              password.   If  you  fail to enter the correct password in a specified number of
+              attempts, you are logged out of the server.
+
+              SET {  PRIVILEGED}
+                  {NOPRIVILEGED}
+
+              When you finish using privileged commands, logout the port  or  return  the
+              port to nonprivileged status by typing SET NOPRIVILEGED.
+
+========================================================================
+Topic 32 (0x2545d)
+========================================================================
+               
+SHOW NODES
+              Use SHOW NODES to display information about the service  nodes  on  the  network
+              that you can use.
+
+              SHOW NODES [ALL      ] [COUNTERS]
+                         [node-name] [STATUS  ]
+                                     [SUMMARY ]
+--- subtopics ---
+ALL       COUNTERS  node-name    STATUS    SUMMARY
+
+========================================================================
+Topic 33 (0x2554d)
+========================================================================
+              SHOW/LIST PORTS
+  SHOW PORT and LIST PORT display information about your port.
+
+  SHOW PORT [CHARACTERISTICS]
+            [COUNTERS       ]
+            [STATUS         ]
+            [SUMMARY        ]
+
+  LIST PORT [CHARACTERISTICS]
+            [SUMMARY        ]
+--- subtopics ---
+SHOW PORTS and LIST PORTS display information about your port  and  about  other
+            ports.
+
+            SHOW PORTS [ALL [ACCESS type]]  [CHARACTERISTICS]
+                       [port-list        ]  [COUNTERS       ]
+                                            [STATUS         ]
+                                            [SUMMARY        ]
+
+            LIST PORTS [ALL [ACCESS type]]  [CHARACTERISTICS]
+                       [port-list        ]  [SUMMARY        ]
+
+--- subtopics ---
+CHARACTERISTICS  COUNTERS      STATUS      SUMMARY
+
+========================================================================
+Topic 34 (0x257d0)
+========================================================================
+            SHOW/LIST SERVER
+            Use the SHOW SERVER  command  to  display  information  about  the  current
+            operational state of the server.  Use LIST SERVER to show values for the
+            permanent server characteristics.
+
+            Command formats:
+
+            SHOW SERVER [CHARACTERISTICS]
+                        [COUNTERS       ]
+                        [STATUS         ]
+                        [SUMMARY        ]
+
+            LIST SERVER [CHARACTERISTICS]
+                        [SUMMARY        ]
+
+            The default option for SHOW/LIST SERVER is CHARACTERISTICS.
+--- subtopics ---
+CHARACTERISTICS  COUNTERS  STATUS  SUMMARY
+
+========================================================================
+Topic 35 (0x259a8)
+========================================================================
+               SHOW/LIST SERVICES
+              SHOW SERVICES displays information stored  in  the  operational  database  about
+              services  offered  on  the  LAT  network.   LIST SERVICES displays local service
+              information from the permanent database.
+
+              SHOW SERVICES [ALL         ] [CHARACTERISTICS]
+                            [LOCAL       ] [STATUS         ]
+                            [service-name] [SUMMARY        ]
+
+              LIST SERVICES [LOCAL       ] [CHARACTERISTICS]
+                            [service-name]
+--- subtopics ---
+ALL       CHARACTERISTICS     LOCAL      service-name     STATUS     SUMMARY
+
+========================================================================
+Topic 36 (0x25b79)
+========================================================================
+            
+SHOW QUEUE
+            Use SHOW QUEUE to see a display of the entries in the server's connection queue.
+            These entries represent host-initiated connection requests to services and ports
+            on the server.
+
+            SHOW QUEUE [ALL                 ]
+                       [NODE node-name      ]
+                       [PORT port-number    ]
+                       [SERVICE service-name]
+
+            The default option for SHOW QUEUE is ALL.
+--- subtopics ---
+ALL       NODE      PORT      SERVICE
+
+========================================================================
+Topic 37 (0x25cee)
+========================================================================
+              SHOW SESSIONS
+              Use the SHOW SESSIONS command to display information about the current  sessions
+              at  a  port.   For  each  session,  the  display lists the name of the connected
+              service, the remote service node, and the data transparency  mode:   Passall  or
+              Pasthru  for  personal  computer file transfer sessions, or Interactive for most
+              other sessions.
+
+            SHOW SESSIONS [PORT port-list]
+                          [ALL           ]
+--- subtopics ---
+SHOW SESSIONS
+
+========================================================================
+Topic 38 (0x25ea6)
+========================================================================
+            
+SHOW USERS
+            SHOW USERS displays information about active port users.
+            Port number, username and current service are displayed.
+
+            SHOW USERS
+
+========================================================================
+Topic 39 (0x25f36)
+========================================================================
+        TEST LOOP
+        TEST LOOP lets you test the physical connections between your server and another
+        Ethernet node.
+
+        TEST LOOP address1 [HELP {TRANSMIT} ASSISTANT address2]
+                                 {RECEIVE }
+                                 {FULL    }
+
+        address1             is the Ethernet address of the target node
+
+        ASSISTANT address2   specifies the Ethernet address of an assistant node
+
+        FULL                 assistant node relays outgoing and returning transmissions
+
+        RECEIVE              assistant node relays transmissions returning to the server
+
+        TRANSMIT             assistant node relays outgoing server transmissions
+
+========================================================================
+Topic 40 (0x26158)
+========================================================================
+              TEST PORT
+              TEST PORT checks port operation by sending a stream of ASCII data to the port
+              or port device.
+
+        TEST [PORT port-number] [COUNT n] [WIDTH n] [LOOPBACK {EXTERNAL}]
+                                                              {INTERNAL}
+
+      TEST [PORT] [COUNT n] [WIDTH n]
+
+        PORT port-number specifies the port being tested.
+
+              COUNT n specifies the number of lines (the  default is 23) in the data stream.
+
+              WIDTH n determines the width (in characters) of the data stream.  The range is 1
+              to 132 characters; the default is 80.
+
+========================================================================
+Topic 41 (0x263e1)
+========================================================================
+        TEST SERVICE
+        TEST SERVICE tests communication between the DECserver and  a  service  node  or
+        port offering a service.
+
+        TEST SERVICE service-name [NODE node-name] [DESTINATION port-name]  -
+                                    [COUNT n] [WIDTH n] [LOOPBACK {EXTERNAL}]
+                                                        [         {INTERNAL}]
+
+        service-name             specifies the name of the service to be tested
+
+        NODE node-name           specifies the name of the service node
+
+        DESTINATION port-name    specifies the name of the port on the service node
+--- page break ---
+
+        COUNT n        specifies how many buffers  of  characters  are  transmitted
+
+        WIDTH n        specifies how many characters are transmitted in each buffer
+
+        LOOPBACK       determines how the data is looped back  -  from an  EXTERNAL
+                       loopback connector or INTERNAL port hardware. If LOOPBACK is
+                       omitted, the protocol software loops back the data.
+
+========================================================================
+Topic 42 (0x26712)
+========================================================================
+        ZERO COUNTERS ALL/NODE/PORT
+        ZERO COUNTERS by default resets only server counters  to  zero.   Use  ALL,
+        NODE and PORT to reset the other counters.
+
+        ALL resets all server, node, and port counters to zero.
+
+        NODE node-name clears the node counters for the specified node.
+
+        PORT port-number resets the counters for the specified local port.
+
+========================================================================
+Topic 43 (0x2686e)
+========================================================================
+        DEFINE/SET PORT DSRLOGOUT
+        This port  characteristic  lets the  server  automatically log out  a  non-modem
+        controlled  port when the port  device is powered off.  This characteristic  may
+        be used  only  with  MODEM  CONTROL disabled.  When  MODEM  CONTROL is  enabled,
+        this function is performed as part of the normal modem interaction.
+
+        DSRLOGOUT {ENABLED }
+                  {DISABLED}  *
+
+        ENABLED causes the server to log out a port if  the  port  device  powers   off.
+
+        DISABLED means the server does not log out a port if the port device powers off.
+
+                                              NOTE
+             This characteristic can be enabled on the DECserver 200/MC and some
+             versions of the DECserver 200/DL. If your DECserver 200/DL does not
+             have  power-down  detect  circuitry, you cannot  set  DSRLOGOUT  to
+             ENABLED -- an error message appears.
+
+========================================================================
+Topic 44 (0x26ba8)
+========================================================================
+        DEFINE/SET PORT ACCESS
+        Use the ACCESS port characteristic to control connection access to the port.
+
+        ACCESS {DYNAMIC}
+               {LOCAL  }  *
+               {NONE   }
+               {REMOTE }
+
+        DYNAMIC allows a port to alternate between operating as a local access port  and
+        a remote access port.
+
+        LOCAL allows a port user to log in to the DECserver,  initiate  connections  and
+        use the server commands.
+
+        NONE disables the port completely.
+
+        REMOTE allows the port to be accessed only by remote connection requests.
+
+========================================================================
+Topic 45 (0x26d9d)
+========================================================================
+              ^DEFINE/\SET PORT TYPE
+              TYPE specifies the port device type, which determines how  screen  displays  and
+              the <DELETE> key are handled while in local mode.
+
+              TYPE {ANSI    }
+                   {HARDCOPY}
+                   {SOFTCOPY}  *
+
+              ANSI is for use with devices that support ANSI escape  sequences,  such  as  the
+              VT100  and  VT200  series  terminals.   The  screen clears before all local mode
+              displays, and the displays build downward  line-by-line  from  the  top  of  the
+              screen.
+
+              HARDCOPY is for use  with  paper-output devices,  such  as  the  Digital  LA120.
+
+              SOFTCOPY is for  use  with  video  devices  that  do  not  support  ANSI  escape
+              sequences,  such  as  the  Digital  VT52.   All  server  displays  build  upward
+              line-by-line from the bottom of the screen.
+
+========================================================================
+Topic 46 (0x27099)
+========================================================================
+            DEFINE/SET PORT AUTOCONNECT
+              AUTOCONNECT allows the server to automatically connect the port  to  a  service.
+
+              AUTOCONNECT operates upon abnormal termination of a connection or  upon  failure
+              to  establish  a  requested  connection.   With a dedicated service or preferred
+              service, AUTOCONNECT automatically makes a connection to the  service  when  the
+              port user logs in.
+
+              AUTOCONNECT {ENABLED }
+                          {DISABLED}  *
+
+              ENABLED allows the AUTOCONNECT function.  DISABLED inhibits AUTOCONNECT.
+
+========================================================================
+Topic 47 (0x2728f)
+========================================================================
+              ^DEFINE/\SET PORT AUTOPROMPT
+              AUTOPROMPT  determines  whether  a  service's  login   prompt   is   transmitted
+              automatically to the port when a session starts.  Set AUTOPROMPT to DISABLED for
+              remote access ports or for port devices without keyboards.
+
+              AUTOPROMPT {ENABLED }  *
+                         {DISABLED}
+
+              ENABLED allows automatic appearance of a login message and prompt.
+
+              DISABLED inhibits a service's login message and prompt until the
+              user enters <RET>.
+
+========================================================================
+Topic 48 (0x2745a)
+========================================================================
+              ^DEFINE/\SET PORT FORWARD SWITCH
+              Use FORWARD SWITCH to set up a special character that allows you
+              to switch to the next session for the port.
+
+              FORWARD [SWITCH] {character}
+                               {NONE     }  *
+
+              Control characters are recommended for switch characters.
+
+              NONE deletes a previous FORWARD SWITCH character.
+
+========================================================================
+Topic 49 (0x27592)
+========================================================================
+              ^DEFINE/\SET BACKWARD SWITCH
+              Use BACKWARD SWITCH to set up a special character that allows you
+              to switch to the previous session for the port.
+
+              BACKWARD [SWITCH] {character}
+                                {NONE     }  *
+
+              Control characters are recommended for switch characters.
+
+              NONE deletes a previous BACKWARD SWITCH character.
+
+========================================================================
+Topic 50 (0x276cc)
+========================================================================
+            DEFINE/SET PORT BROADCAST
+              BROADCAST specifies whether your port receives messages sent from other ports.
+
+              BROADCAST {ENABLED }  *
+                        {DISABLED}
+
+              ENABLED permits display of the messages. DISABLED inhibits them.
+
+========================================================================
+Topic 51 (0x277a8)
+========================================================================
+            DEFINE/SET PORT BREAK
+              BREAK determines how the <BREAK> key is handled when pressed by a user.
+
+              BREAK {LOCAL   }  *
+                    {REMOTE  }
+                    {DISABLED}
+
+              LOCAL causes the DECserver to use <BREAK>  to switch the port to local mode.
+              The server does not send <BREAK>  to the connected service.
+
+              REMOTE causes the DECserver to pass <BREAK>  along to the connected service.
+
+              DISABLED causes the server to disregard <BREAK>  altogether.
+
+========================================================================
+Topic 52 (0x2795c)
+========================================================================
+        DEFINE/SET ON-DEMAND LOADING
+        Use the ON-DEMAND LOADING characteristic  to  specify  on-demand  loading  (ODL)
+        of fonts for those foreign  terminals whose  fonts are  composed of an unusually
+        large number of characters.
+
+        ON-DEMAND [LOADING] {ENABLED }
+                            {DISABLED} *
+
+        ENABLED causes the  server to  override  XON/XOFF  while  outputting  ODL  data,
+        therefore assuring the continuous flow of characters.
+
+        DISABLED  indicates  that  XON/XOFF  flow  control  is  allowed  when  outputing
+        ODL data.
+
+========================================================================
+Topic 53 (0x27b5c)
+========================================================================
+            DEFINE/SET PREFERRED
+              PREFERRED  specifies  a  preferred  service for your port.   Use  this  with the
+              AUTOCONNECT  characteristic  to  automatically  connect  to  this  service  when
+              logging into the server.
+
+              PREFERRED {service-name} [NODE {node-name}] [DESTINATION {port-name}]
+                        {NONE        } [     {NONE     }] [            {NONE     }]
+
+              service-name            is the name of the preferred service
+
+              NODE node-name          specifies a service node offering the preferred service
+
+              DESTINATION port-name specifies a port that offers the service
+
+              Enter NONE to cancel a previous service-name, node-name, or port-name
+              entry.
+
+========================================================================
+Topic 54 (0x27dc1)
+========================================================================
+        DEFINE/SET PORT DIALUP
+        If a port  user  has a dial-in modem,  DIALUP allows the server  to  communicate
+        this to  a  service  node.  The  service  node  may  use  this  information  for
+        security purposes.
+
+        DIALUP {ENABLED }
+               {DISABLED}  *
+
+        ENABLED  means that the  server  notifies service nodes about the dial-in modem.
+
+        DISABLED  means that the server indicates  the port  device  is  not  a  dial-in
+        device.
+
+========================================================================
+Topic 55 (0x27f6b)
+========================================================================
+        DEFINE/SET PORT DEDICATED
+        Use DEDICATED to set up a service  to  which  the  port  automatically  connects
+        at port login.  The  port is dedicated to this  service  and  its  users  cannot
+        enter any local mode commands.
+
+        DEDICATED {service-name} [NODE {node-name}] [DESTINATION {port-name}]
+                  {NONE        } [     {NONE     }] [            {NONE     }]
+
+        service-name            is the name of the preferred service
+
+        NODE node-name          specifies a service node offering the preferred service
+
+        DESTINATION port-name   specifies a port that offers the service
+
+        Enter NONE to cancel a previous service-name, node-name, or port-name entry.
+
+========================================================================
+Topic 56 (0x281dc)
+========================================================================
+            !DEFINE/SET PORT LOSS NOTIFICATION
+              LOSS NOTIFICATION specifies whether you are alerted that typed  characters  have
+              been lost.
+
+              LOSS [NOTIFICATION] {ENABLED }  *
+                                  {DISABLED}
+
+              ENABLED means the server transmits a BEL character (an  audible  beeping  sound)
+              for each character lost.
+
+              DISABLED inhibits the notification of lost characters.
+
+========================================================================
+Topic 57 (0x2833c)
+========================================================================
+            #DEFINE/SET PORT REMOTE MODIFICATION
+              Use REMOTE MODIFICATION to control whether port characteristics can be modified
+              remotely by the service node side of a session.
+
+              REMOTE [MODIFICATION] {ENABLED }
+                                    {DISABLED} *
+
+              ENABLED specifies that port characteristics may be modified remotely.
+
+              DISABLED specifies that port characteristics can not be modified remotely.
+
+========================================================================
+Topic 58 (0x284b3)
+========================================================================
+        DEFINE/SET PORT LIMITED VIEW
+              Use  LIMITED VIEW  to specify whether a secure port is prohibited from executing
+              SHOW NODES and SHOW SERVICES commands.
+
+              LIMITED [VIEW] {ENABLED }
+                             {DISABLED}
+
+              ENABLED  means that an unprivileged user cannot execute the server commands SHOW
+              NODES and SHOW SERVICES.
+
+              DISABLED means that an unprivileged user can view nodes and services.
+
+========================================================================
+Topic 59 (0x28631)
+========================================================================
+              ^DEFINE/\SET PORT LOCAL SWITCH
+              LOCAL SWITCH specifies a switch character that you can use to reenter local mode
+              from service mode.
+
+              LOCAL [SWITCH] {character}
+                             {NONE     }  *
+
+              The character is any keyboard character.  A control character is recommended.
+
+              NONE cancels a previously-defined local switch character.
+
+========================================================================
+Topic 60 (0x28777)
+========================================================================
+        DEFINE/SET PORT MODEM CONTROL
+        Enable MODEM CONTROL when a port is connected to a device which  utilizes  modem
+        signals (e.g., modems and non-LAT host systems).
+
+        Set MODEM CONTROL to DISABLED for devices connected by cables that cannot  carry
+        modem signals,  and for terminals and printers which do not use  modem  signals.
+
+        MODEM [CONTROL] {ENABLED }
+                        {DISABLED}  *
+
+        ENABLED allows the server to manipulate modem control signals.
+
+        DISABLED means that the server does not manipulate modem control signals.
+
+========================================================================
+Topic 61 (0x28982)
+========================================================================
+        !DEFINE/SET PORT AUTHORIZED GROUPS
+        A port user can connect only to services you authorize with AUTHORIZED GROUPS.
+
+        Authorized group 0 is enabled by default on all ports and service nodes.
+
+        AUTHORIZED [GROUPS] {group-list} [ENABLED ]
+                            {ALL       } [DISABLED]
+--- page break ---
+
+        The group-list is a series of numbers from 0 to 255 each representing  a  group.
+        Separate  the  numbers  by  commas  (,);  by  hyphens  (-)  if  the  numbers are
+        consecutive (e.g., 1,3,5-8).  The default  for  AUTHORIZED  GROUPS  is  group  0
+        ENABLED and groups 1-255 DISABLED.
+
+        ALL is equivalent to specifying a group list that contains all groups  that  are
+        in effect throughout the network.
+
+        ENABLED adds the group-list you specify to the existing list (if any).
+
+        DISABLED removes the group-list you specify from the existing list (if any).
+
+        If you specify neither ENABLED nor DISABLED, the server  replaces  the  existing
+        group-list (if any) with the new group-list.
+
+========================================================================
+Topic 62 (0x28d3b)
+========================================================================
+        DEFINE/SET PORT PASSWORD
+        PASSWORD determines whether a password is required for the port user to  log in.
+
+        It is highly recommended that PASSWORD be  set  to  ENABLED  for  dial-in  modem
+        ports.
+
+        PASSWORD {ENABLED }
+                 {DISABLED}  *
+
+        ENABLED requires entry of the login password.
+
+        DISABLED means there is no password protection for the port.
+
+========================================================================
+Topic 63 (0x28ea0)
+========================================================================
+              ^DEFINE/\SET PORT MULTISESSIONS
+              MULTISESSIONS lets the port communicate with a session management terminal where
+              the user can have multiple terminal sessions as well as service sessions.
+
+              MULTISESSIONS {ENABLED }
+                            {DISABLED}  *
+
+              ENABLED lets the port user have multiple service sessions and multiple  terminal
+              sessions on a session management terminal.
+
+              DISABLED lets the port user have multiple service sessions  but  only  a  single
+              terminal session.
+
+========================================================================
+Topic 64 (0x29076)
+========================================================================
+        DEFINE/SET PORT NAME
+        NAME defines a port name.  It must be unique on the server.
+
+        NAME port-name
+
+        For port-name, enter up to 16 of the following keyboard characters:
+        A TO Z  a to z  0 to 9  $       -       .       _
+
+        The default port name is PORT_x, where x is the number of the  port's  connector
+        at the rear of the DECserver hardware unit.
+
+========================================================================
+Topic 65 (0x291cc)
+========================================================================
+            DEFINE/SET PORT USERNAME
+              You can specify your username with this parameter.  (Normally you enter it  when
+              you  log  in.)  If  you specify it with DEFINE PORT, the Enter username>  prompt
+              does not appear at port login.
+
+              USERNAME "username"
+
+              Type a string of 1 to 16 keyboard characters enclosed in  quotation  marks  (").
+              The default is the value for the NAME port characteristic.
+
+========================================================================
+Topic 66 (0x29353)
+========================================================================
+        DEFINE/SET PORT SESSION LIMIT
+        You can limit the number of port sessions with this characteristic.
+
+        SESSION [LIMIT] {limit}
+                        {NONE }
+
+        For limit, enter a number from 0 to 8.  The default is 4.
+
+        NONE allows as many sessions as can be created before the server  session  limit
+        is reached.
+
+========================================================================
+Topic 67 (0x2947f)
+========================================================================
+        DEFINE/SET PORT SECURITY
+        Use SECURITY to control whether the port is a secure port  where  the  user  can
+        execute only those commands that directly affect the port.
+
+        SECURITY {ENABLED }
+                 {DISABLED}  *
+
+        ENABLED specifies that the port has secure status.
+
+        DISABLED means that the port has non-privileged status.
+
+========================================================================
+Topic 68 (0x295c3)
+========================================================================
+        DEFINE/SET PORT SIGNAL CHECK
+        Use  SIGNAL CHECK  to control whether the server must assert at least one of the
+        following signals at a port to allow completion of a connection attempt:
+
+           DSR, Data Set Ready
+           CTS, Clear To Send
+           RI,  Ring
+           CD,  Carrier Detect
+
+        This characteristic allows the server to  determine  if  a  device  that asserts
+        modem signals as readiness indicators is physically attached to a port.
+
+        SIGNAL [CHECK] {DISABLED} *
+                       {ENABLED}
+
+        ENABLED  specifies that at least one of the modem signals must be asserted for a
+        device to be considered connected to a port.
+
+        DISABLED   specifies that a  device does  not assert  modem signals  on the port
+        before allowing a connection.
+
+========================================================================
+Topic 69 (0x29897)
+========================================================================
+        DEFINE/SET PORT ALTERNATE SPEED
+        With a multi-speed modem attached to a port,  you  normally  specify  a  primary
+        speed  (using  the  SPEED port characteristic).  ALTERNATE SPEED sets up a "fall
+        back" speed for when the modem cannot use the primary  speed.   Alternate  speed
+        cannot be used for split-speed modems.
+
+        ALTERNATE [SPEED] {speed}
+                          {NONE }
+
+        The speed value is the modem's fall-back speed, and can be one of:
+
+        75, 110, 134, 150, 300, 600, 1200, 1800, 2000, 2400, 4800, 9600, 19200
+
+        The default is no alternate speed.
+
+        NONE clears a previously set alternate speed.
+
+========================================================================
+Topic 70 (0x29ae9)
+========================================================================
+        !DEFINE/SET PORT INACTIVITY LOGOUT
+        INACTIVITY LOGOUT determines whether the server automatically logs out the  port
+        after a period of inactivity.
+
+        INACTIVITY [LOGOUT] {ENABLED }
+                            {DISABLED}  *
+
+        ENABLED causes the server to log out an idle  port  when  the  INACTIVITY  TIMER
+        expires.
+
+        DISABLED means the server does not log out an idle port.
+
+========================================================================
+Topic 71 (0x29c4f)
+========================================================================
+        DEFINE/SET PORT INTERRUPTS
+        INTERRUPTS lets you permit a local user to  interrupt  a  remote  session  on  a
+        dynamic-access port to start a local session.
+
+        INTERRUPTS {ENABLED }
+                   {DISABLED}  *
+
+        ENABLED specifies that a user can press <BREAK>  to disconnect a remote  session
+        (the port characteristic BREAK must be set to LOCAL).
+
+        DISABLED means that a local user must wait until the remote session ends  or  is
+        disconnected.
+
+========================================================================
+Topic 72 (0x29e0a)
+========================================================================
+              ^DEFINE/\SET PORT VERIFICATION
+              VERIFICATION specifies whether the server sends  confirming  messages  when  you
+              connect, disconnect, or switch sessions.
+
+              VERIFICATION {ENABLED }  *
+                           {DISABLED}
+
+              ENABLED permits display of the messages. DISABLED inhibits the messages.
+
+========================================================================
+Topic 73 (0x29f22)
+========================================================================
+            DEFINE/SET PORT MESSAGE CODES
+              MESSAGE CODES specifies whether message numbers appear  with  status  and  error
+              messages.
+
+              MESSAGE [CODES] {ENABLED }  *
+                              {DISABLED}
+
+              ENABLED permits the codes to appear. DISABLED inhibits message codes.
+
+========================================================================
+Topic 74 (0x2a01a)
+========================================================================
+            DEFINE/SET PORT QUEUING
+              QUEUING allows the port's connection requests to be placed in  a  queue  on  the
+              server  that  offers  the  service.   That  server queues a request when:  (1) a
+              requested service is set up to accept queued requests, (2)  the  service  cannot
+              immediately handle new sessions.
+
+              QUEUING {ENABLED }
+                      {DISABLED}  *
+
+              ENABLED  means  that placing  connection requests in server queues is attempted.
+
+              DISABLED means that connection requests are not queued.
+
+========================================================================
+Topic 75 (0x2a204)
+========================================================================
+        DEFINE/SET PORT RING
+        This port characteristic determines if  ring  indicator  (RI)  modem  signal  is
+        asserted at 2-second  intervals prior  to activating a session to a port device.
+
+        RING {ENABLED }
+             {DISABLED}  *
+
+        ENABLED causes the port to assert periodic RI signals until it detects  the  DSR
+        signal.
+
+        DISABLED means the port does not assert periodic RI signals.
+
+========================================================================
+Topic 76 (0x2a382)
+========================================================================
+            SET PORT GROUPS
+              Use GROUPS to set up groups for your port.  You can connect only to services  in
+              the  same  groups  as your port.  By limiting groups, you can shorten SHOW NODES
+              and SHOW SERVICES displays.  You can change your current  GROUPS  only  for  the
+              current login session using a SET command. You cannot DEFINE groups.
+
+              If your server manager  has  set  up  authorized  groups  for  your  port,  your
+              group-list is always a subset of the authorized groups.
+
+              GROUPS [group-list] [ENABLED]
+                     [ALL       ] [DISABLED]
+--- page break ---
+
+              The group-list is a series of numbers from 0 to 255 each representing  a  group.
+              Separate  the  numbers  by  commas  (,);  by  hyphens  (-)  if  the  numbers are
+              consecutive (e.g., 1,3,5-8).  The default for GROUPS  is  group  0  ENABLED  and
+              groups 1-255 DISABLED.
+
+              ALL is equivalent to a group-list that contains all groups in  effect  from  the
+              AUTHORIZED GROUPS group-list.
+
+              ENABLED adds the groups you specify to the port's existing list (if any).
+
+              DISABLED  removes the groups you specify from the port's existing list (if any).
+
+              If you specify neither ENABLED nor DISABLED, the server  replaces  the  existing
+              group-list (if any) with the new group-list.
+
+========================================================================
+Topic 77 (0x2a83e)
+========================================================================
+        DEFINE/SET PORT DTRWAIT
+        DTRWAIT determines if the DECserver asserts certain modem signals  when  a  port
+        is inactive.   Normally,  DTRWAIT should be ENABLED  for  remote  access  ports.
+
+        DTRWAIT {ENABLED }
+                {DISABLED}  *
+
+        ENABLED causes a delay in asserting DTR and RTS until the server detects RI from
+        a modem or until a remote connection is made at the port.
+
+        DISABLED means the server asserts DTR and RTS signals when idle.
+
+========================================================================
+Topic 78 (0x2a9f8)
+========================================================================
+            DEFINE/SET PORT SPEED
+              SPEED specifies the port speed.  It must match the speed parameter for the  port
+              device.  Use the INPUT and OUTPUT keywords for split speed operation.
+
+              [INPUT ] SPEED speed
+              [OUTPUT]
+
+              The speed value can be one of:
+
+              75, 110, 134, 150, 300, 600, 1200, 1800, 2000, 2400, 4800, 9600, 19200
+
+              The default is 9600.
+
+              INPUT is directed from the port device to the server.
+
+              OUTPUT is directed from the server to the port device.
+
+========================================================================
+Topic 79 (0x2abc6)
+========================================================================
+        DEFINE/SET PORT AUTOBAUD
+        AUTOBAUD allows the DECserver, at port login, to set the port  speed,  character
+        size, and parity to match those of the port device.  AUTOBAUD should normally be
+        DISABLED for ports set to remote or dynamic access.
+
+        AUTOBAUD {ENABLED }  *
+                 {DISABLED}
+
+        AUTOBAUD functions only if the port device's physical characteristics are set to
+
+                      CHARACTER SIZE 8 and PARITY NONE  or
+                      CHARACTER SIZE 7 and PARITY EVEN
+
+        and the input and output speeds of the port device are the same.
+
+        ENABLED allows the automatic setting of physical port characteristics at  login.
+
+        DISABLED means that the port characteristics SPEED,  CHARACTER SIZE  and  PARITY
+        are used for the port.
+
+========================================================================
+Topic 80 (0x2ae8e)
+========================================================================
+            DEFINE/SET PORT CHARACTER SIZE
+              CHARACTER SIZE controls the number of data bits in each character transmitted or
+              received by your port.  The character-size must match that of your port  device.
+
+              CHARACTER [SIZE] { 8 }  *
+                               { 7 }
+
+========================================================================
+Topic 81 (0x2af7c)
+========================================================================
+            DEFINE/SET PORT PARITY
+              Use PARITY to make parity for your port identical to that for your port device.
+
+              PARITY {EVEN}
+                     {MARK}
+                     {NONE}  *
+                     {ODD }
+
+========================================================================
+Topic 82 (0x2b01c)
+========================================================================
+            DEFINE/SET PORT FLOW CONTROL
+              FLOW CONTROL specifies the characters or signals that control
+              data flow at your port.
+
+              FLOW [CONTROL] {CTS     }
+                             {DISABLED}
+                             {DSR     }
+                             {XON     }  *
+
+              CTS means that CTS/RTS modem signals implement flow control.
+
+              DISABLED means that flow control is disabled.
+
+              DSR means that DSR/DTR modem signals implement flow control.
+
+              XON means that XON/XOFF characters implement flow control.
+
+              When using CTS or DSR flow control, MODEM CONTROL must be DISABLED.
+--- page break ---
+
+              You can specify a single direction for flow control.  If  you  do  not,  control
+              applies to both ingoing and outgoing data.
+
+              {INPUT } FLOW [CONTROL] {ENABLED }  *
+              {OUTPUT}                {DISABLED}
+
+              INPUT controls data flow from your port device to the server port.
+
+              OUTPUT controls data flow from the server port to your port device.
+
+========================================================================
+Topic 83 (0x2b364)
+========================================================================
+        DEFINE/SET SERVER BROADCAST
+        BROADCAST lets you specify whether the BROADCAST command is  available  to  port
+        users.
+
+        BROADCAST {ENABLED }  *
+                  {DISABLED}
+
+        ENABLED allows use of the BROADCAST command.  DISABLED inhibits BROADCAST  use.
+
+========================================================================
+Topic 84 (0x2b45b)
+========================================================================
+        DEFINE/SET SERVER ANNOUNCEMENTS
+        ANNOUNCEMENTS  determine  whether   the  server  transmits  multicast   messages
+        advertising  local  services.   Enable  ANNOUNCEMENTS  when  you  set  up  local
+        services.
+
+        ANNOUNCEMENTS {ENABLED }  *
+                      {DISABLED}
+
+        ENABLED generates multicast messages if local services are defined.
+
+        DISABLED inhibits announcement messages.
+
+========================================================================
+Topic 85 (0x2b5d2)
+========================================================================
+        DEFINE/SET SERVER PROMPT
+        The PROMPT port command specifies the  local-mode server prompt displayed to all
+        port users (except remote console ports).
+
+        PROMPT "prompt-string"
+
+        The prompt-string consists of from 1 to 16 ASCII  characters enclosed in quotes.
+        An empty prompt-string defaults to the string Local> .
+
+========================================================================
+Topic 86 (0x2b711)
+========================================================================
+        DEFINE/SET SERVER NAME
+        NAME specifies a name for the DECserver.  The server name must be unique in  the
+        local network. The name is used to identify the server to service nodes and  for
+        use in remote access and host-initiated requests.
+
+        NAME server-name
+
+        For server-name enter a string of 1 to 16 of these characters:
+        A to Z  a to z  0 to 9  $       -       .       _
+
+        The default for NAME is LAT_xxxxxxxxxxxx, where the  x's  represent  the  twelve
+        hexadecimal characters in the Ethernet address for the DECserver.
+
+========================================================================
+Topic 87 (0x2b916)
+========================================================================
+        DEFINE/SET SERVER NUMBER
+        NUMBER  allows you to designate a number for the server.  The number appears  in
+        SHOW SERVER displays.
+
+        NUMBER number
+
+        The number value is in the range 0 to 32767.  The default is 0.
+
+========================================================================
+Topic 88 (0x2b9ef)
+========================================================================
+         DEFINE/SET SERVER LOGIN PASSWORD
+        LOGIN PASSWORD changes the password that interactive users  type  at  login,  if
+        their ports have PASSWORD ENABLED.
+
+        LOGIN PASSWORD ["password"]
+
+        For the  password,  enter  a  string  1  to  6  keyboard  characters.   You  can
+        enter the password on the command line within quotation marks ("),  or enter the
+        password to a prompt if it is the  only  characteristic  in  the  command  line.
+
+========================================================================
+Topic 89 (0x2bba0)
+========================================================================
+        DEFINE/SET SERVER CIRCUIT TIMER
+        The CIRCUIT TIMER specifies the interval between data messages sent  to  service
+        nodes on the network.
+
+        CIRCUIT [TIMER] milliseconds
+
+        The milliseconds value can range from 30 to 200.  The default is 80.
+
+========================================================================
+Topic 90 (0x2bc94)
+========================================================================
+        &DEFINE/SET SERVER MAINTENANCE PASSWORD
+        Specify a maintenance  password  if  you  wish  the  DECserver  to  be  password
+        protected  for  operations  such as remotely-initiated downline loads and remote
+        console.
+
+        MAINTENANCE [PASSWORD] ["password"]
+
+        For "password" enter 1 to 16 hexadecimal digits (0-9,A-F).   The  default  is  0
+        which means that no password is required for  the  remote  operations.  You  can
+        enter the password  on the command line within  quotation  marks  ("),  or enter
+        the password to a prompt if it is the only characteristic in the  command  line.
+
+========================================================================
+Topic 91 (0x2bedd)
+========================================================================
+        DEFINE/SET SERVER NODE LIMIT
+        Use NODE LIMIT to limit the number of service nodes and services stored  in  the
+        server's memory to only the nodes offering the services required  by  your  port
+        users.  This feature should be used in conjunction with port  AUTHORIZED GROUPS.
+
+        NODE [LIMIT] {number}
+                     {NONE  }
+
+        Here, number is the maximum number of service nodes.  It can  range  from  1  to
+        1000, and the default is 100.
+
+        NONE means there is no limit except for DECserver memory constraints.
+
+========================================================================
+Topic 92 (0x2c0d6)
+========================================================================
+        DEFINE/SET SERVER CONSOLE
+        CONSOLE designates one port as  the  port  that  receives  status  messages  and
+        messages used in server troubleshooting.
+
+        CONSOLE [PORT] {port-number}
+                       {NONE       }
+
+        The port-number specifies the console port.  The default is 1.
+
+        NONE disables console port messages.
+
+========================================================================
+Topic 93 (0x2c208)
+========================================================================
+        DEFINE/SET SERVER QUEUE LIMIT
+        QUEUE LIMIT  sets  up  the  maximum  number of  host-initiated  request  entries
+        permitted  in  the  DECserver connection queue.
+
+        QUEUE [LIMIT] {depth}
+                      {NONE }
+
+        For depth, specify a number between 0,  which disables the queue,  and 100.
+        The default is 24.
+
+        NONE means there is no limit, except for any DECserver memory constraints.
+
+========================================================================
+Topic 94 (0x2c385)
+========================================================================
+        DEFINE/SET SERVER DUMP
+        Use DUMP to enable up-line dumping  of  server  memory  when  a  fatal  bugcheck
+        occurs.
+
+        DUMP {ENABLED }  *
+             {DISABLED}
+
+        ENABLED  generates  a memory  dump if the DECserver crashes.  DISABLED does not.
+
+========================================================================
+Topic 95 (0x2c473)
+========================================================================
+        DEFINE/SET SERVER HEARTBEAT
+        HEARTBEAT specifies whether the server  checks  collision  detection  circuitry.
+        Enable  HEARTBEAT  for  operation  with  all Digital Ethernet transceivers.  For
+        transceivers  that  do  not  support  collision   detection,   including   802.3
+        tranceivers, specify DISABLED to ignore heartbeat errors.
+
+        HEARTBEAT {ENABLED }
+                  {DISABLED}  *
+
+        ENABLED generates automatic tests of collision detect circuitry;  DISABLED  does
+        not.
+
+========================================================================
+Topic 96 (0x2c649)
+========================================================================
+         DEFINE/SET SERVER SERVICE GROUPS
+        SERVICE GROUPS lets you setup the groups codes for all local services offered by
+        the server when acting as a service node. When connection requests for  services
+        are received, at least one enabled group on the requesting port must  match  one
+        of the service groups that you set up.
+
+        [SERVICE] GROUPS {group-list} [ENABLED ]
+                         {ALL       } [DISABLED]
+--- page break ---
+
+        The  group-list  is a series of numbers from 0 to 255 each representing a group.
+        Separate the  numbers  by  commas  (,);  by  hyphens  (-)  if  the  numbers  are
+        consecutive  (e.g., 1,3,5-8).  The default for SERVICE GROUPS is group 0 ENABLED
+        and groups 1-255 DISABLED.
+
+        ALL is equivalent to specifying a group list that contains all groups in  effect
+        throughout the network.
+
+        ENABLED adds the groups you specify to the port's existing list (if any).
+
+        DISABLED  removes the groups you specify from the port's existing list (if any).
+
+        If you specify neither ENABLED nor DISABLED, the server  replaces  the  existing
+        group-list (if any) with the new group-list.
+
+========================================================================
+Topic 97 (0x2ca75)
+========================================================================
+        "DEFINE/SET SERVER INACTIVITY TIMER
+        The server automatically logs out ports that have INACTIVITY LOGOUT enabled  and
+        have been inactive (and have no sessions) for a period greater  than  the  value
+        for INACTIVITY TIMER.
+
+        INACTIVITY [TIMER] minutes
+
+        For minutes specify a number from 1 to 120.  The default is 30 minutes.
+
+========================================================================
+Topic 98 (0x2cbbf)
+========================================================================
+        !DEFINE/SET SERVER KEEPALIVE TIMER
+        The server sends messages to service nodes at regular  intervals  determined  by
+        the KEEPALIVE TIMER,  to verify  service  connections  when  no  data  is  being
+        exchanged.
+
+        KEEPALIVE [TIMER] seconds
+
+        For seconds, specify a number from 10 to 180. The default is 20 seconds.
+
+========================================================================
+Topic 99 (0x2ccfd)
+========================================================================
+        DEFINE/SET SERVER LOCK
+        LOCK determines whether interactive port users can disable their keyboards  with
+        the LOCK command.
+
+        LOCK {ENABLED }  *
+             {DISABLED}
+
+        ENABLED permits use of the LOCK command. DISABLED inhibits LOCK.
+
+========================================================================
+Topic 100 (0x2cde5)
+========================================================================
+         DEFINE/SET SERVER PASSWORD LIMIT
+        The  PASSWORD  LIMIT  specifies  the number of times a user can try to enter the
+        correct  password  for  any  password-protected  server  operation,  before that
+        operation fails.
+
+        PASSWORD [LIMIT] {limit}
+                         {NONE }
+
+        The  limit  value  can  range  from  0 to  10.  If  NONE is specified, then the
+        attempted  operation  fails  after  the maximum allowable number of unsuccessful
+        attempts has been reached.
+
+========================================================================
+Topic 101 (0x2cfa9)
+========================================================================
+        "DEFINE/SET SERVER RETRANSMIT LIMIT
+        The RETRANSMIT LIMIT specifies the number of times the DECserver retransmits  an
+        unacknowledged  LAT  message  before disconnecting all sessions with the service
+        node.
+
+        RETRANSMIT [LIMIT] number
+
+        The number value ranges from 4 to 120.  The default is 8.
+
+========================================================================
+Topic 102 (0x2d0d4)
+========================================================================
+        DEFINE/SET SERVER SESSION LIMIT
+        Use SESSION LIMIT to control the maximum number of  simultaneous  sessions  that
+        are permitted across all ports.
+
+        SESSION LIMIT {limit}
+                      {NONE }
+
+        The limit value can range from 0 (no sessions permitted) to 64.
+        The default is 32.
+
+        NONE is equivalent to 64.
+
+========================================================================
+Topic 103 (0x2d204)
+========================================================================
+        !DEFINE/SET SERVER MULTICAST TIMER
+        The MULTICAST TIMER  determines  how  often  the  DECserver  transmits   service
+        announcement multicast messages.
+
+        MULTICAST [TIMER] seconds
+
+        The seconds value can range from 10 to 180 seconds.  The default is 30.
+
+========================================================================
+Topic 104 (0x2d305)
+========================================================================
+         DEFINE/SET SERVER IDENTIFICATION
+        IDENTIFICATION  specifies  an   identification   string.    The   IDENTIFICATION
+        information appears in multicast messages when the server functions as a service
+        node, and in the server welcome banner when a port user logs in.
+
+        IDENTIFICATION "identification"
+
+        Enter a string of 1 to 40 keyboard characters enclosed in quotation  marks  (").
+        The default is no identification string.
+
+========================================================================
+Topic 105 (0x2d4af)
+========================================================================
+        %DEFINE/SET SERVER PRIVILEGED PASSWORD
+        PRIVILEGED PASSWORD sets up the password that is required when a user enters the
+        SET PRIVILEGED command.
+
+        PRIVILEGED PASSWORD ["password"]
+
+        For the  password,  enter  a  string  1  to  6  keyboard  characters.   You  can
+        enter the password on the command line within quotation marks ("),  or enter the
+        password to a prompt if it is the  only  characteristic  in  the  command  line.
+
+========================================================================
+Topic 106 (0x2d65f)
+========================================================================
+        DEFINE/SET SERVER SOFTWARE
+        SOFTWARE specifies the filename of the server software load image.  If that file
+        has been set up on a load host, the host can down-line load the DECserver.
+
+        SOFTWARE filename
+
+        The filename has 1 to 9 characters.  The default is PR0801ENG and should not  be
+        changed under most circumstances.
+
+========================================================================
+Topic 107 (0x2d7a7)
+========================================================================
+        DEFINE/SET SERVICE CONNECTIONS
+        Use CONNECTIONS to indicate whether the DECserver accepts new connections  to  a
+        specified local service.
+
+        CONNECTIONS {ENABLED }  *
+                    {DISABLED}
+
+        ENABLED  permits  connections  to  the  service.  DISABLED inhibits connections.
+
+========================================================================
+Topic 108 (0x2d8b6)
+========================================================================
+        !DEFINE/SET SERVICE IDENTIFICATION
+        This characteristic sets  up  an  announcement  for  the  local  service  you've
+        specified.   The  DECserver  transmits  the  IDENTIFICATION  string in multicast
+        messages to advertise the service.
+
+        IDENTIFICATION "id-string"
+
+        The id-string can be up to 40 characters long enclosed in quotation  marks  (").
+        The default is a null string (i.e., ""), and no announcement is transmitted.
+
+========================================================================
+Topic 109 (0x2da63)
+========================================================================
+        DEFINE/SET SERVICE PASSWORD
+        PASSWORD lets you set up a password which is required to start  a  session  with
+        the service you've specified.
+
+        PASSWORD ["password"]
+
+        The "password" value is 1 to  6 characters. You can enter the  password  on  the
+        command line within quotation marks ("), or enter the password  to  a  prompt if
+        it is the only characteristic in the command line. The default is  no  password.
+
+        To clear the password for a specified service, use the following command syntax:
+
+        SET SERVICE service-name PASSWORD ""
+
+========================================================================
+Topic 110 (0x2dc80)
+========================================================================
+        DEFINE/SET SERVICE PORTS
+        PORTS  designates which ports offer the local service you've specified. You need
+        to set-up PORTS before the service can be used by other users.
+
+        PORTS {ALL      } [ENABLED ]
+              {port-list} [DISABLED]
+
+        ALL specifies all 8 ports.
+
+        The port-list a list of port numbers separated by commas (,) or by  hyphens  (-)
+        if they are a range of consecutive numbers.
+--- page break ---
+ENABLED means the ports in the port-list offer the service.  It adds these ports
+        to any existing port-list.
+
+        DISABLED means the ports in the port-list do not offer the service.  It  removes
+        these ports from any existing port-list.
+
+        If you specify neither ENABLED nor DISABLED, your  port-list  entirely  replaces
+        any existing port-list.
+
+        The default is ALL DISABLED.
+
+========================================================================
+Topic 111 (0x2df7f)
+========================================================================
+        DEFINE/SET SERVICE QUEUE
+        QUEUE determines whether the DECserver queues requests for the  specified  local
+        service.
+
+        QUEUE {ENABLED }  *
+              {DISABLED}
+
+        ENABLED allows queuing of requests for the specified service.
+
+        DISABLED does not permit queuing.
+
+========================================================================
+Topic 112 (0x2e083)
+========================================================================
+              'SET SESSION INTERACTIVE/PASSALL/PASTHRU
+              INTERACTIVE  enables  recognition  of switch characters and XON/XOFF characters.
+
+              PASSALL disables server recognition  of  switch  characters  and  XON/XOFF  flow
+              control.
+
+              PASTHRU disables server recognition of switch characters, but  does  not  affect
+              XON/XOFF flow control.
+
+========================================================================
+Topic 113 (0x2e1ca)
+========================================================================
+              SHOW/LIST NODES ALL/node-name
+              ALL generates a display for all available service nodes.
+
+              node-name produces a display for the specified service node.
+
+========================================================================
+Topic 114 (0x2e265)
+========================================================================
+              'SHOW/LIST NODES COUNTERS/STATUS/SUMMARY
+              COUNTERS displays the LAT network counters.
+
+              STATUS produces a display of the services offered; their  status,  ratings,  and
+              identifications.
+
+              SUMMARY displays a one-line display for each node  with  node-name,  status  and
+              identification.
+
+========================================================================
+Topic 115 (0x2e388)
+========================================================================
+              7SHOW/LIST PORTS CHARACTERISTICS/COUNTERS/STATUS/SUMMARY
+              CHARACTERISTICS  generates  a  display  of  the  current  values  for  the  port
+              characteristics.
+
+              COUNTERS displays error and port access counters.
+
+              STATUS displays current port status, including current session data.
+
+              SUMMARY produces a one-line display for each port with its access,  status,  and
+              the services it offers.
+
+========================================================================
+Topic 116 (0x2e511)
+========================================================================
+            SHOW SESSIONS ALL/PORT
+            ALL produces a display for all ports.
+
+            PORT port-list generates a display for the specified port.
+
+========================================================================
+Topic 117 (0x2e590)
+========================================================================
+            8SHOW/LIST SERVER CHARACTERISTICS/COUNTERS/STATUS/SUMMARY
+            CHARACTERISTICS generates a  display  of  the  current  values  for  the  server
+            characteristics.
+
+            COUNTERS presents a listing in two parts.  The top listing displays  the  server
+            Ethernet counters; the  lower  listing displays the server LAT network counters.
+
+            STATUS produces a summary of server utilization for the uptime period  noted  in
+            the display.
+
+            SUMMARY generates identification data for the server and a list of  the  service
+            groups for its ports.
+
+========================================================================
+Topic 118 (0x2e7a3)
+========================================================================
+              )SHOW/LIST SERVICES ALL/LOCAL/service-name
+              ALL generates a display for all services  for which the port has groups enabled.
+
+              LOCAL produces information for services offered by the DECserver.
+
+              service-name generates a display for the specified service.
+
+========================================================================
+Topic 119 (0x2e8a6)
+========================================================================
+              1SHOW/LIST SERVICES CHARACTERISTICS/STATUS/SUMMARY
+              CHARACTERISTICS shows the current values for the service characteristics.
+
+              STATUS shows the service nodes offering the service, including the node  status,
+              node ratings, and service identifications.
+
+              SUMMARY presents a one-line display for each  service  of  the  current  service
+              status and identification.
+
+========================================================================
+Topic 120 (0x2ea16)
+========================================================================
+             SHOW QUEUE ALL/NODE/PORT/SERVICE
+            ALL generates a display for all queue entries.
+
+            NODE node-name produces a display of  entries  for  remote  connection  requests
+            from the specified service node.
+
+            PORT port-number  produces  information  about  entries  for  remote  connection
+            requests that could be satisfied by the specified port.
+
+            SERVICE service-name generates a display of entries  of  connection  requests to
+            the specified service.
+
+========================================================================
+Topic 121 (0x2ebd9)
+========================================================================
+            $SHOW/LIST PORTS ACCESS/ALL/port-list
+            ACCESS specifies that the display contains only those ports with the access you
+            specify:
+
+            ACCESS {DYNAMIC}
+                   {LOCAL  }
+                   {NONE   }
+                   {REMOTE }
+
+            ALL means that all ports are displayed.
+
+            Port-list specifies that the display contains information for the specified
+            port(s) only.
+
+========================================================================
+Topic 122 (0x2ed23)
+========================================================================
+              TUTORIAL HELP
+              LOGGING INTO THE DECSERVER
+              To login to the DECserver you may be required by your server manager to enter  a
+              login password.  If you are not required to do so, go on to the next screen.  If
+              you are, here are the steps to take to log in.
+
+              1  Press <RETURN> twice; a number sign (#) appears along with an audible "beep".
+
+              2  Enter the  login  password.  (You get the password from your server manager.)
+                 For example, to log in with the password A1B2C3...
+
+                     <RETURN> <RETURN>            enter <RETURN> twice
+
+                     # A1B2C3                     type the password (which is not echoed)
+
+              3  If you make a mistake, the  prompt reappears (and the "beep")  to let you try
+                 again.  You have several chances to enter the correct password.
+
+              4  If you use a dial-in modem, you have 60 seconds to respond to  the  #  prompt
+                 with the correct password.  If you don't,  the server disconnects your modem.
+--- page break ---
+
+              If you do not need to enter a login password, press <RETURN> twice to  log  into
+              your DECserver.
+
+              When you log in, an introductory line of text appears...
+
+                    DECserver 200 Terminal Server V3.3A (BL40) - LAT V5.1
+
+              If your port  does not have a permanent username defined, enter your name (1  to
+              16  keyboard characters) after the following text appears...
+
+                    Please type HELP if you need assistance
+
+                    Enter username>
+
+              The Local> prompt appears after you type your username.
+
+              If your port does have a permanent username, here's what you see...
+
+                   Please type HELP if you need assistance
+
+                   Local>
+--- page break ---
+
+              USING ONLINE HELP
+              Online help is documentation about DECserver commands that is stored  in  server
+              memory.  You can see this documentation interactively on your terminal while you
+              are using the DECserver.  The HELP command gives you access to online help.  You
+              can use it in two ways:
+
+              You can type HELP at the Local> prompt...
+
+                    Local> HELP
+
+              This generates a succession of HELP "frames", "menus", and prompts.  Frames  are
+              made  up of the information that can fit on one or more terminal screens.  Menus
+              are lists of topics you can choose from.
+
+              Alternatively, you can specify topics and subtopics  when  you  enter  the  HELP
+              command.  For example...
+
+                    Local> HELP SET PORT
+
+              This command  produces online documentation that describes the SET PORT command.
+--- page break ---
+
+              SOME DEFINITIONS
+              The primary function of the DECserver is to allow you to connect  to  "services"
+              offered  on  your  network.  A service can be a computer system that you can use
+              just as though your terminal were attached directly to the system, or it can  be
+              a function offered by such a system. In addition,  services  can  be  set-up  to
+              allow access to printers,  dial-out  modems,  personal  computers  and  terminal
+              switches. To connect to a service, you only need to know the service name.
+
+              A "service node" is a computer system or server that offers services.
+
+              A "session" is a connection to a service.  You can have one or more simultaneous
+              sessions  with  one  service,  or more than one service.  The connection you are
+              using at any one time is called your "current  session". Your other sessions are
+              inactive, but can be resumed by using server commands or session switches.
+
+              "Service mode" is your environment  when  you  interact  with  a  service.   For
+              example,  if the service is a computer system, your environment is the same as a
+              terminal directly wired to the system.  You can all use  the  system's  commands
+              and resources.
+
+              "Local mode" is your environment when you  interact  with  the  DECserver  using
+              commands entered at the Local> prompt.
+--- page break ---
+
+              CONNECTING TO A SERVICE
+              Use the local mode SHOW SERVICES command to display a list of services you  can
+              use.
+
+                    Local> SHOW SERVICES
+
+              To connect to a service  (establish  a  session  with  the  service)  enter  the
+              DECserver  CONNECT  command with the name of the service you want.  For example,
+              for a service called SALES, enter the following command:
+
+                    Local> CONNECT SALES
+
+              This  command  places you  in  service  mode  in  an  active  session  with  the
+              service SALES.
+--- page break ---
+
+              RETURNING TO LOCAL MODE FROM A SERVICE SESSION
+              To return to local mode without ending your session, press <BREAK> or press your
+              local  switch  character.   Both  these  characters  are,  in  effect, DECserver
+              commands that instruct the server to go back to local mode.
+
+              The <BREAK> character must be set up to permit this (by default it is), and  the
+              local switch character must be defined (by default it is not).
+
+              Use the HELP command for more details on setting up the  <BREAK> character  and
+              local switch character.
+
+                                                    NOTE
+
+                      Some modems interpret the  BREAK  character as a command to  end
+                      your  dial-in connection.  If you are using one of these modems,
+                      do not use <BREAK> to return to local mode.
+
+              Your session, now inactive, is still your current  session  because  it  is  the
+              session your were using most recently.
+--- page break ---
+
+              RESUMING YOUR SERVICE SESSION FROM LOCAL MODE
+              To resume your current session (and service mode) while your are in local  mode,
+              enter the DECserver RESUME command.
+
+                    Local> RESUME
+
+              You go back to where you left off before returning to local mode.
+--- page break ---
+
+              DISCONNECTING FROM A SERVICE
+              To end your current  session  while  in  service  mode,  use  the  command  that
+              terminates  whatever  process  you  are using.  For example, you can terminate a
+              session on a VAX/VMS system by typing the VMS  LOGOUT  command.   Refer  to  the
+              documentation for the service node that offers the service.
+
+              To end your current session while in local mode, enter the DECserver  DISCONNECT
+              command.
+
+                    Local> DISCONNECT
+
+              You  cannot  resume  a  service  session  after  you  end  the  connection  with
+              DISCONNECT.
+--- page break ---
+
+              CONNECTING TO A SECOND SERVICE
+              The DECserver allows you to have several sessions at one time, to the same or to
+              different services. To connect to a second (or subsequent) service, simply enter
+              another CONNECT command from local mode, specifying the name of the service. For
+              example, to connect to the service PRODUCTION, enter the following command:
+
+                    Local> CONNECT PRODUCTION
+
+              To resume one of your non-current sessions, use the FORWARDS command  to  switch
+              to your next session,  or the BACKWARDS  command  to  switch  to  your  previous
+              session.  Alternatively,  you can use the RESUME command and specify the session
+              number.  You can find this number from the SHOW SESSIONS display:
+
+                    Local> RESUME SESSION 2
+
+              To disconnect a particular session,  use the DISCONNECT command  and specify the
+              session number. For example:
+
+                    Local> DISCONNECT SESSION 1
+--- page break ---
+
+              LOGGING OUT OF THE DECSERVER
+              To logout from the DECserver, enter  the  DECserver  LOGOUT  command  (in  local
+              mode).
+
+                    Local> LOGOUT
+
+              LOGOUT disconnects all sessions.  A  DECserver  message  appears  verifying  the
+              logout.
+--- page break ---

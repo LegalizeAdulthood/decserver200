@@ -1,0 +1,2908 @@
+#
+#  pr0801eng-1.ann - annotations for the system image, 0x1400-0x8000: header, parser and state tables, startup, executive, LAT directory
+#
+# Copyright (c) 2026 Large Scale Systems Museum
+# By Dave McGuire <mcguire@lssmuseum.org>
+#
+# Structures used in this region (offsets in hex):
+#   list head: +0 first element, +4 last element (0 = empty)
+#   list element: +0 next, +4 previous element (or the head)
+#   memory block: header 8 bytes before the data: +0 address of the next
+#     header, bit 0 set = this block in use; +4 size of the data area
+#   timer entry (0x1e bytes, list 0x918): +8 expiry (ticks, relative to
+#     timer_base), +0xc interval, +0x10 id (word), +0x12 owner (long),
+#     +0x16 routine, +0x1a argument
+#   NVRAM write request (0x18 bytes, list 0x938): +8 source address,
+#     +0xc NVRAM address offset, +0xe bytes left, +0x10 routine, +0x14 arg
+#   NB = LAT node block (0x68 bytes, list 0x928), SE = service entry
+#   (0x36 bytes, list 0x930); see summary.md for their layouts.
+
+# ------------------------------------------------------------ RAM
+equ lat_keepalive_secs 80d LAT keepalive timer (seconds)
+equ queue_limit 867 server queue limit (0 = no queueing)
+equ inactivity_minutes 868 port inactivity timer (minutes)
+equ lat_multicast_secs 86b LAT multicast timer (seconds)
+equ server_groups 86c server group codes (count, then bitmap)
+equ nvram_service_count 88d services defined from NVRAM at startup
+equ lat_node_limit 898 node limit (0 = none)
+equ port_groups 8b2 union of the ports' groups (count, 32 bytes)
+equ init_flags 8d3 bit 1: initializing; bits 0, 2: ROM status
+equ lance_restart_flag 8d4 restart the LANCE when lance_check runs out
+equ selftest_flags 8d6 copy of ROM parameter block +0x4a (tests)
+equ queue_entry_id 8e4 last queue entry id assigned (1-9999)
+equ queue_count 8e8 number of entries on queue_list
+equ node_purge_delay 8f7 seconds before the next node limit check
+equ keepalive_countdown 8fe seconds until the next keepalive check
+equ minute_countdown 8ff seconds until the next minute (60/30 events)
+equ sysid_countdown 902 ticks until the next MOP system ID
+equ sysid_interval 906 ticks between MOP system IDs (random)
+equ shutdown_minutes 90a minutes until shutdown (shutdown pending)
+equ lance_check 90e ticks until lance_restart_flag is examined
+equ timer_ticks 910 ticks until the first timer entry expires
+equ timer_base 914 timer_ticks as last set (entries relative)
+equ timer_queue 918 list head: timer entries, by expiry
+equ nvram_write_queue 938 list head: NVRAM write requests
+equ deferred_tx_queue 940 list head: frames to send at the next tick
+equ queue_status_list ac0 list head: per-node queue status timers
+equ lat_rx_queue acc list head: LAT messages for the clock tick?
+equ lat_frame_buffer ad4 0x5ee-byte frame buffer for LAT
+equ port_group_change ad9 nonzero: recompute port_groups next second
+equ watchdog_count ada watchdog: timer interrupts left (idle loop)
+equ seconds_count aec seconds counter (counters zeroed time base)
+equ lat_bad_multicast b08 counter: bad service announcements
+equ lat_solicits_accepted b0c counter: solicit requests accepted
+equ lat_solicits_rejected b10 counter: solicit requests rejected
+equ lat_node_addr_changes b14 counter: node Ethernet address changes
+equ queue_waiting b1c queue entries waiting for a port
+equ queue_waiting_peak b1d highest value of queue_waiting
+equ services_available b1e services offered by a reachable node
+equ services_available_peak b20 highest value of services_available
+equ local_services b22 services offered by this server
+equ local_services_peak b23 highest value of local_services
+equ nodes_available b24 reachable nodes
+equ nodes_available_peak b26 highest value of nodes_available
+equ cpu_percent b2e CPU utilization, percent (idle loop)
+equ cpu_percent_peak b2f highest value of cpu_percent
+equ memory_percent b30 dynamic pool utilization, percent
+equ memory_percent_peak b31 highest value of memory_percent
+equ shutdown_request b32 minutes given to the last shutdown request
+equ lat_nodes_discarded b34 counter: announcements not stored
+equ alloc_failures b38 counter: memory allocation failures
+equ lat_node_count b48 nodes in lat_node_list (including us)
+equ purge_flags b4a bit 1: no node purged yet
+equ idle_count b4c idle loop passes this second
+equ tick_count b4e ticks until the next second (100 per second)
+equ image_checksum b66 sum of the image longs 0x1600-0x30a00
+equ lat_mcast_countdown c8a seconds until the next announcement
+equ lat_mcast_block c8c service announcement transmit block
+equ lat_change_flags c92 announcement change flags (LAT)
+equ lat_service_total c93 number of local services (0-10)
+equ dyn_pool_used ce0 bytes in use in the dynamic pool
+equ lat_msg_node_name ce4 announcement being parsed: node name
+equ lat_msg_node_desc ce8 announcement being parsed: description
+equ lat_msg_services cec announcement being parsed: service list
+equ lat_msg_end cf0 announcement being parsed: after services
+equ queue_position_work cf4 8 bytes: per-port queue position counts
+equ lat_response_list d04 service entries for a Response message
+equ lat_dummy_counters d58 shared counters block for some nodes
+equ rom_bugcheck_flags 5ff48 ROM parameter block +0x48 flags
+equ rom_bugcheck_entry 5ff82 ROM parameter block: bugcheck offset
+equ rom_restart_entry 5ff84 ROM parameter block: restart offset
+equ lance_buffers 59700 LANCE receive buffers (0x600 each)
+
+# ------------------------------------------------------- the header
+note 1400
+| The 512-byte header of the image file, in the format of an RSX-11 task
+| image label block (the words are little-endian, as on the PDP-11).  The
+| boot ROM does not look at it: it loads the file with MOP and the load
+| host sends the load and transfer addresses (the ROM only checks that
+| they are even and at least 0x400).  The header is probably read by the
+| load host software.  It is cleared at startup with the rest of RAM
+| below 0x1600.
+data 1400 1420 word
+eol 1400 task name, RAD50 "DS2$WR"
+eol 1404 partition name, RAD50 "SYSTEM"
+eol 1408 L$BSA start address 0x1600; L$BHGV 0xffff
+eol 140c L$BMXV 0xffff; L$BLDZ load size 0xbd2 (64 bytes)
+eol 1410 L$BMXZ 0xbd2; L$BOFF 0; windows 1, system 1
+eol 1418 L$BFLG 0x4040; L$BDAT year 95
+eol 141c month 3, day 20: 1995-03-20
+data 1420 14e8 byte
+data 14e8 14f2 word
+eol 14e8 0x1600 (little-endian): probably the transfer address
+eol 14f0 1 (little-endian)
+data 14f2 1600 byte
+eol 1600 the transfer address: jump to the startup code
+
+# --------------------------------------------------- the data region
+note 1606
+| The initialized data that the startup jump skips: a counted string,
+| the autobaud tables, the command syntax tables, the HELP topic tree,
+| the keyword strings and the state tables of the LAT circuit, LAT
+| session and port state machines.
+|
+| The counted string is the software version, "BL40": base level 40 in
+| DEC's version notation (the POSEIDON specification, p48).  It appears
+| in the banner "V3.3A (BL40)" and is sent as SYSTEM ID field 0x67 (103,
+| software version number).
+label 1606 software_version
+data 1606 160c byte
+eol 1606 counted "BL40", then a 0 byte
+note 160c
+| Autobaud tables.  The first byte is the clock select code of the speed
+| the port is trying; then pairs of (character received, clock select
+| code to try next), ending with 0xff.  0x99 is 4800 baud and 0x44 300
+| baud in the MC68681 clock select codes.
+label 160c autobaud_table_4800
+data 160c 1626 byte
+label 1626 autobaud_table_300
+data 1626 163e byte
+note 163e
+| The command syntax tables, a compiled form of the RSX-11 TPARS (and VMS
+| LIB$TPARSE) state tables, read by the parser near 0x1b5c2.  A state is a
+| list of transitions, tried in order.  Each transition is a word, the
+| type in the high byte and flags in the low byte, followed by the
+| optional fields that the flags announce, in this order:
+|   flag 0x10: a word argument (keyword string, or a state for "sub")
+|   flag 0x01: a long action routine, called when the transition matches
+|   flag 0x02: a word mask and a word address: the mask is ORed into
+|              the word at the address (usually cmd_flags 0xfbc/0xfbe)
+|   flag 0x04 (without 0x02): a word address that receives the number
+|   flag 0x08: a word target state (0 = success, the end of the parse);
+|              without it the next state is the one that follows
+|   flag 0x20: the last transition of the state
+| Types: 0x80 always (matches without input), 0x84 keyword, 0x88 name
+| (letters, digits, $ - _ . and 8-bit characters), 0x8c one or more
+| blanks, 0x90 end of the command line, 0x94 decimal number, 0x98
+| hexadecimal number, 0x9c a sub-expression (a call of the state given
+| as the argument); a type below 0x80 is a literal character.  A keyword
+| string is an optional minimum-abbreviation byte (below 0x20, default
+| 1) and the lower-case name, ending with 0 and padded to a word.  The
+| top level, command_syntax at 0x3756, names the commands; the labels
+| syntax_... mark each command's first state.
+data 163e 32ce word
+label 163e syntax_clear_purge
+eol 163e blanks (last)
+eol 1640 keyword SERVICES (last)
+eol 1644 blanks call 152a8 (last)
+eol 164a keyword LOCAL ->165e
+eol 1650 name (last)
+eol 1652 blanks ->1652
+eol 1656 end of line call 14994 exit (last)
+eol 165e blanks or 200>fbc ->1652
+eol 1666 end of line or 200>fbc ->1678
+eol 166e always call 152c0 (last)
+eol 1674 name ->1652 (last)
+eol 1678 always call 14994 exit (last)
+label 1680 syntax_set_define
+eol 1680 always call 152a8 (last)
+eol 1686 blanks (last)
+eol 1688 keyword SERVER ->1b8e
+eol 168e keyword SECURITY call 152c0 ->1c24
+eol 1698 keyword SERVICES ->197c
+eol 169e keyword SESSIONS ->252a
+eol 16a4 keyword SOFTWARE call 152c0 ->226e
+eol 16ae keyword SPEED call 152c0 ->1c24
+eol 16b8 keyword INTERRUPTS call 152c0 ->1c24
+eol 16c2 keyword INPUT call 152c0 ->1c24
+eol 16cc keyword INACTIVITY call 152c0 ->1c24
+eol 16d6 keyword IDENTIFICATION call 152c0 ->226e
+eol 16e0 keyword ODT call 152c0 ->226e
+eol 16ea keyword ON-DEMAND call 152c0 ->1c24
+eol 16f4 keyword OUTPUT call 152c0 ->1c24
+eol 16fe keyword FLOW call 152c0 ->1c24
+eol 1708 keyword DEDICATED call 152c0 ->1c24
+eol 1712 keyword PREFERRED call 152c0 ->1c24
+eol 171c keyword CHARACTER call 152c0 ->1c24
+eol 1726 keyword PARITY call 152c0 ->1c24
+eol 1730 keyword LIMITED call 152c0 ->1c24
+eol 173a keyword RING call 152c0 ->1c24
+eol 1744 keyword DSRLOGOUT call 152c0 ->1c24
+eol 174e keyword DTRWAIT call 152c0 ->1c24
+eol 1758 keyword TYPE call 152c0 ->1c24
+eol 1762 keyword BROADCAST call 152c0 ->1c24
+eol 176c keyword VERIFICATION call 152c0 ->1c24
+eol 1776 keyword MODEM call 152c0 ->1c24
+eol 1780 keyword MESSAGE call 152c0 ->1c24
+eol 178a keyword AUTOBAUD call 152c0 ->1c24
+eol 1794 keyword AUTOCONNECT call 152c0 ->1c24
+eol 179e keyword AUTOPROMPT call 152c0 ->1c24
+eol 17a8 keyword AUTHORIZED call 152c0 ->1c24
+eol 17b2 keyword GROUPS call 152c0 ->1c24
+eol 17bc keyword ACCESS call 152c0 ->1c24
+eol 17c6 keyword ALTERNATE call 152c0 ->1c24
+eol 17d0 keyword PASSWORD call 152c0 ->1c24
+eol 17da keyword LOCK call 152c0 ->226e
+eol 17e4 keyword LOGIN ->1bb0
+eol 17ea keyword PASSWORD call 152c0 ->226e
+eol 17f4 keyword MAINTENANCE ->1bf2
+eol 17fa keyword LOCAL call 152c0 ->1c24
+eol 1804 keyword LOSS call 152c0 ->1c24
+eol 180e keyword PRIVILEGED ->1c08
+eol 1814 keyword HOSTS ->1958
+eol 181a keyword NOPRIVILEGED call 152c0 ->1c24
+eol 1824 keyword USERNAME call 152c0 ->1c24
+eol 182e keyword FORWARDS call 152c0 ->1c24
+eol 1838 keyword BACKWARDS call 152c0 ->1c24
+eol 1842 keyword NAME call 152c0 ->1c24
+eol 184c keyword BREAK call 152c0 ->1c24
+eol 1856 keyword MULTICAST call 152c0 ->226e
+eol 1860 keyword MULTISESSIONS call 152c0 ->1c24
+eol 186a keyword QUEUING call 152c0 ->1c24
+eol 1874 keyword DIALUP call 152c0 ->1c24
+eol 187e keyword ANNOUNCEMENTS call 152c0 ->226e
+eol 1888 keyword PROMPT call 152c0 ->226e
+eol 1892 keyword SIGNAL call 152c0 ->1c24
+eol 189c keyword REMOTE call 152c0 ->1c24
+eol 18a6 keyword CIRCUIT call 152c0 ->226e
+eol 18b0 keyword KEEPALIVE call 152c0 ->226e
+eol 18ba keyword CONSOLE call 152c0 ->226e
+eol 18c4 keyword DUMP call 152c0 ->226e
+eol 18ce keyword HEARTBEAT call 152c0 ->226e
+eol 18d8 keyword NUMBER call 152c0 ->226e
+eol 18e2 keyword RETRANSMIT call 152c0 ->226e
+eol 18ec keyword NODES call 152c0 ->226e
+eol 18f6 keyword QUEUE call 152c0 ->226e
+eol 1900 always (last)
+eol 1902 keyword TERMINALS ->190c
+eol 1908 keyword PORTS (last)
+eol 190c always call 152a8 (last)
+eol 1912 blanks (last)
+eol 1914 decimal call 152c0 or 800>fbc ->1936
+eol 1920 keyword ALL call f86e or 800>fbc ->1944
+eol 192e always call 152c0 ->1c24 (last)
+eol 1936 blanks ->1936
+eol 193a sub 258a call f8ac ->194a (last)
+eol 1944 always or ffff>1012 (last)
+eol 194a always call 152a8 (last)
+eol 1950 blanks call 152c0 ->1c24 (last)
+eol 1958 end of line or 2000>fbc ->1970
+eol 1960 blanks (last)
+eol 1962 name call f77e ->1970
+eol 196a end of line or 2000>fbc (last)
+eol 1970 blanks ->1970
+eol 1974 end of line call fa1a exit (last)
+eol 197c blanks (last)
+eol 197e name call 14588 (last)
+eol 1984 always call 152a8 (last)
+eol 198a blanks ->1992
+eol 198e always ->19b2 (last)
+eol 1992 keyword PASSWORD ->19a0
+eol 1998 always call 152c0 ->19b2 (last)
+eol 19a0 blanks ->19a0
+eol 19a4 end of line call 1585c exit
+eol 19ac always call 152c0 (last)
+eol 19b2 end of line call 14612 exit
+eol 19ba blanks ->19ce
+eol 19be name call 14972 exit
+eol 19c6 always call 1497a exit (last)
+eol 19ce keyword TERMINALS or 800>fbc ->1a12
+eol 19d8 end of line call 14612 exit
+eol 19e0 keyword CONNECTIONS ->1aa6
+eol 19e6 keyword IDENTIFICATION ->1ae6
+eol 19ec keyword QUEUE ->1b1a
+eol 19f2 keyword PORTS or 800>fbc ->1a12
+eol 19fc keyword PASSWORD ->1b5a
+eol 1a02 name call 14972 exit
+eol 1a0a always call 1497a exit (last)
+eol 1a12 blanks ->1a26
+eol 1a16 name call 14972 exit
+eol 1a1e always call 1497a exit (last)
+eol 1a26 keyword ALL or 100>fbc ->1a72
+eol 1a30 decimal ->1a6a
+eol 1a34 name call 14972 exit
+eol 1a3c always call 1497a exit (last)
+eol 1a44 always call 152a8 (last)
+eol 1a4a blanks ->1a4a
+eol 1a4e char ',' ->1a5e
+eol 1a52 char '-' or 2000>fbc ->1a5e
+eol 1a5a always ->1a7e (last)
+eol 1a5e blanks ->1a5e
+eol 1a62 decimal ->1a6a
+eol 1a66 always ->1a7e (last)
+eol 1a6a always call 14c98 ->1a44 (last)
+eol 1a72 always call 152a8 (last)
+eol 1a78 blanks ->1a78
+eol 1a7c always (last)
+eol 1a7e keyword ENABLED or 0>fbc ->1a9e
+eol 1a88 keyword DISABLED or 4000>fbc ->1a9e
+eol 1a92 always call 152c0 or 10>fbc ->1a9e (last)
+eol 1a9e always call 14c00 ->19b2 (last)
+eol 1aa6 blanks ->1aba
+eol 1aaa name call 14972 exit
+eol 1ab2 always call 1497a exit (last)
+eol 1aba keyword ENABLED or 0>fbc ->1ade
+eol 1ac4 keyword DISABLED or 4000>fbc ->1ade
+eol 1ace name call 14972 exit
+eol 1ad6 always call 1497a exit (last)
+eol 1ade always call 14bb8 ->19b2 (last)
+eol 1ae6 blanks ->1afa
+eol 1aea name call 14972 exit
+eol 1af2 always call 1497a exit (last)
+eol 1afa char '"' call f0a8 ->1b12
+eol 1b02 name call 14972 exit
+eol 1b0a always call 1497a exit (last)
+eol 1b12 always call 14b66 ->19b2 (last)
+eol 1b1a blanks ->1b2e
+eol 1b1e name call 14972 exit
+eol 1b26 always call 1497a exit (last)
+eol 1b2e keyword ENABLED or 0>fbc ->1b52
+eol 1b38 keyword DISABLED or 4000>fbc ->1b52
+eol 1b42 name call 14972 exit
+eol 1b4a always call 1497a exit (last)
+eol 1b52 always call 14b1e ->19b2 (last)
+eol 1b5a blanks ->1b6e
+eol 1b5e name call 14972 exit
+eol 1b66 always call 1497a exit (last)
+eol 1b6e char '"' call f0a8 ->1b86
+eol 1b76 name call 14972 exit
+eol 1b7e always call 1497a exit (last)
+eol 1b86 always call 14d3e ->19b2 (last)
+eol 1b8e always call 152a8 (last)
+eol 1b94 blanks (last)
+eol 1b96 keyword PRIVILEGED ->1bbc
+eol 1b9c keyword LOGIN ->1bb0
+eol 1ba2 keyword MAINTENANCE ->1bf2
+eol 1ba8 always call 152c0 ->226e (last)
+eol 1bb0 blanks ->1bc8
+eol 1bb4 always call 152c0 ->226e (last)
+eol 1bbc blanks ->1bd6
+eol 1bc0 always call 152c0 ->226e (last)
+eol 1bc8 keyword PASSWORD ->1bde
+eol 1bce always call 152c0 ->226e (last)
+eol 1bd6 keyword PASSWORD or 1>fbc (last)
+eol 1bde blanks ->1bde
+eol 1be2 char '"' call 152c0 ->226e
+eol 1bea end of line call 159da exit (last)
+eol 1bf2 blanks ->1bfe
+eol 1bf6 always call 152c0 ->226e (last)
+eol 1bfe keyword PASSWORD or 2>fbc ->1bde (last)
+eol 1c08 end of line call 152c0 ->1c24
+eol 1c10 blanks (last)
+eol 1c12 keyword PASSWORD or 1>fbc ->1bde
+eol 1c1c always call 152c0 ->1c24 (last)
+eol 1c24 always call 15292 (last)
+eol 1c2a blanks call 151a4 (last)
+eol 1c30 keyword PRIVILEGED ->20a4
+eol 1c36 keyword NOPRIVILEGED ->20ce
+eol 1c3c always (last)
+eol 1c3e keyword INTERRUPTS ->1e8c
+eol 1c44 keyword INPUT or 0>fbc ->1dda
+eol 1c4e keyword INACTIVITY or 40>fbc ->1e80
+eol 1c58 keyword OUTPUT or 400>fbc ->1dda
+eol 1c62 keyword FLOW ->1d8e
+eol 1c68 keyword DEDICATED or 2>fbc ->1e98
+eol 1c72 keyword ON-DEMAND ->2256
+eol 1c78 keyword REMOTE ->223e
+eol 1c7e keyword PREFERRED or 0>fbc ->1e98
+eol 1c88 keyword CHARACTER or 200>fbc ->1f5c
+eol 1c92 keyword PARITY or 200>fbc ->1f7a
+eol 1c9c keyword LIMITED ->21bc
+eol 1ca2 keyword DSRLOGOUT or 10>fbc ->2012
+eol 1cac keyword DTRWAIT ->2012
+eol 1cb2 keyword RING or 20>fbc ->2012
+eol 1cbc keyword SIGNAL or 40>fbc ->2022
+eol 1cc6 keyword QUEUING ->2220
+eol 1ccc keyword DIALUP ->222a
+eol 1cd2 keyword MULTISESSIONS ->2234
+eol 1cd8 keyword TYPE ->1fae
+eol 1cde keyword LOSS ->1fd4
+eol 1ce4 keyword SPEED or 100>fbc ->1de8
+eol 1cee keyword SESSIONS ->21d4
+eol 1cf4 keyword SECURITY ->21ae
+eol 1cfa keyword VERIFICATION or 4>fbc ->1ff0
+eol 1d04 keyword MODEM ->1ffa
+eol 1d0a keyword MESSAGE or 2>fbc ->203a
+eol 1d14 keyword LOCAL ->2052
+eol 1d1a keyword FORWARDS or 1>fbc ->2052
+eol 1d24 keyword BREAK ->2078
+eol 1d2a keyword BROADCAST ->1ff0
+eol 1d30 keyword BACKWARDS or 2>fbc ->2052
+eol 1d3a keyword PASSWORD ->209a
+eol 1d40 keyword NAME ->20da
+eol 1d46 keyword USERNAME or 20>fbc ->20e6
+eol 1d50 keyword AUTOBAUD or 2>fbc ->1e76
+eol 1d5a keyword AUTOCONNECT or 4>fbc ->1e76
+eol 1d64 keyword AUTOPROMPT or 8>fbc ->1e76
+eol 1d6e keyword AUTHORIZED ->2102
+eol 1d74 keyword ALTERNATE or 4>fbc ->1dfa
+eol 1d7e keyword GROUPS or 2>fbc ->20fa
+eol 1d88 keyword ACCESS ->21f0 (last)
+eol 1d8e always call 152a8 (last)
+eol 1d94 blanks or 1>1182 (last)
+eol 1d9a keyword CONTROL ->1da4
+eol 1da0 always ->1da6 (last)
+eol 1da4 blanks (last)
+eol 1da6 keyword DSR or 7>fbe ->1dd2
+eol 1db0 keyword CTS or 6>fbe ->1dd2
+eol 1dba keyword ENABLED or 1>fbe ->1dd2
+eol 1dc4 keyword XON or 1>fbe ->1dd2
+eol 1dce keyword DISABLED (last)
+eol 1dd2 always call 13aec ->1e4c (last)
+eol 1dda blanks (last)
+eol 1ddc keyword SPEED ->1de8
+eol 1de2 keyword FLOW ->1e2a (last)
+eol 1de8 blanks or 200>fbc (last)
+eol 1dee decimal call 14464 or 1>1182 ->1e4c (last)
+eol 1dfa blanks (last)
+eol 1dfc keyword SPEED ->1e06
+eol 1e02 always ->1e08 (last)
+eol 1e06 blanks (last)
+eol 1e08 decimal call 14464 or 1>1182 ->1e4c
+eol 1e14 keyword NONE or 8>fbc ->1e1e (last)
+eol 1e1e always call 14464 or 1>1182 ->1e4c (last)
+eol 1e2a always call 152a8 (last)
+eol 1e30 blanks or 1>1182 (last)
+eol 1e36 keyword CONTROL ->1e42
+eol 1e3c always call 152c0 (last)
+eol 1e42 sub 255a call 13b50 ->1e4c (last)
+eol 1e4c blanks ->1e5c
+eol 1e50 end of line call 14f16 exit
+eol 1e58 char ',' ->1e62 (last)
+eol 1e5c char ',' ->1e62
+eol 1e60 always (last)
+eol 1e62 blanks ->1e62
+eol 1e66 end of line call 14f16 exit
+eol 1e6e always call 1529e ->1c3e (last)
+eol 1e76 sub 255a call 13884 ->1e4c (last)
+eol 1e80 blanks (last)
+eol 1e82 keyword LOGOUT ->1e8c
+eol 1e88 always ->1e8e (last)
+eol 1e8c blanks (last)
+eol 1e8e sub 256a call 13e74 ->1e4c (last)
+eol 1e98 blanks (last)
+eol 1e9a keyword SERVICES ->1ea4
+eol 1ea0 always ->1ea6 (last)
+eol 1ea4 blanks (last)
+eol 1ea6 always call 152a8 (last)
+eol 1eac keyword NONE ->1eba
+eol 1eb2 name call f77e ->1ed0 (last)
+eol 1eba name call 152c0 ->1eca
+eol 1ec2 always or 100>fbc ->1ed0 (last)
+eol 1eca name call f77e (last)
+eol 1ed0 always call 152a8 (last)
+eol 1ed6 blanks ->1ed6
+eol 1eda always (last)
+eol 1edc keyword NODES or 4>fbc ->1ef8
+eol 1ee6 keyword DESTINATION or 8>fbc ->1f26
+eol 1ef0 always call 152c0 ->1f54 (last)
+eol 1ef8 blanks (last)
+eol 1efa always call 152a8 (last)
+eol 1f00 keyword NONE ->1f0e
+eol 1f06 name call f766 ->1ed0 (last)
+eol 1f0e name call 152c0 ->1f1e
+eol 1f16 always or 10>fbc ->1ed0 (last)
+eol 1f1e name call f766 ->1ed0 (last)
+eol 1f26 blanks (last)
+eol 1f28 always call 152a8 (last)
+eol 1f2e keyword NONE ->1f3c
+eol 1f34 name call f776 ->1ed0 (last)
+eol 1f3c name call 152c0 ->1f4c
+eol 1f44 always or 20>fbc ->1ed0 (last)
+eol 1f4c name call f776 ->1ed0 (last)
+eol 1f54 always call 14022 ->1e4c (last)
+eol 1f5c blanks or 1>1182 (last)
+eol 1f62 keyword SIZE ->1f70
+eol 1f68 decimal call 13938 ->1e4c (last)
+eol 1f70 blanks (last)
+eol 1f72 decimal call 13938 ->1e4c (last)
+eol 1f7a blanks or 1>1182 (last)
+eol 1f80 keyword NONE or 0>fbc ->1fa6
+eol 1f8a keyword ODD or 8>fbc ->1fa6
+eol 1f94 keyword EVEN or c>fbc ->1fa6
+eol 1f9e keyword MARK or 4>fbc (last)
+eol 1fa6 always call 142dc ->1e4c (last)
+eol 1fae blanks (last)
+eol 1fb0 keyword ANSI or 7>fbc ->1fcc
+eol 1fba keyword SOFTCOPY or 3>fbc ->1fcc
+eol 1fc4 keyword HARDCOPY or 1>fbc (last)
+eol 1fcc always call 14df4 ->1e4c (last)
+eol 1fd4 blanks or 1>1182 (last)
+eol 1fda keyword NOTIFICATION ->1fe4
+eol 1fe0 always ->1fe6 (last)
+eol 1fe4 blanks (last)
+eol 1fe6 sub 256a call 13eb0 ->1e4c (last)
+eol 1ff0 sub 255a call 13aa0 ->1e4c (last)
+eol 1ffa blanks (last)
+eol 1ffc keyword CONTROL ->2006
+eol 2002 always ->2008 (last)
+eol 2006 blanks (last)
+eol 2008 sub 256a call 15384 ->1e4c (last)
+eol 2012 blanks (last)
+eol 2014 blanks ->2014
+eol 2018 sub 256a call 153dc ->1e4c (last)
+eol 2022 blanks (last)
+eol 2024 keyword CHECK ->202e
+eol 202a always ->2030 (last)
+eol 202e blanks (last)
+eol 2030 sub 256a call 153dc ->1e4c (last)
+eol 203a blanks (last)
+eol 203c keyword CODES ->2046
+eol 2042 always ->2048 (last)
+eol 2046 blanks (last)
+eol 2048 sub 256a call 13aa0 ->1e4c (last)
+eol 2052 blanks (last)
+eol 2054 keyword SWITCH ->205e
+eol 205a always ->2060 (last)
+eol 205e blanks (last)
+eol 2060 keyword NONE or 4000>fbc ->2070
+eol 206a always or 0>fbc (last)
+eol 2070 always call 13a3a ->1e4c (last)
+eol 2078 blanks (last)
+eol 207a keyword REMOTE or 4>fbc ->2092
+eol 2084 keyword DISABLED or 8>fbc ->2092
+eol 208e keyword LOCAL (last)
+eol 2092 always call 13904 ->1e4c (last)
+eol 209a sub 255a call 13fec ->1e4c (last)
+eol 20a4 blanks ->20b0
+eol 20a8 end of line call 141ac exit (last)
+eol 20b0 keyword OVERRIDE or 200>fbc ->20c2
+eol 20ba end of line call 141ac exit (last)
+eol 20c2 blanks ->20c2
+eol 20c6 end of line call 141ac exit (last)
+eol 20ce blanks ->20ce
+eol 20d2 end of line call 142b6 exit (last)
+eol 20da blanks (last)
+eol 20dc name (last)
+eol 20de always call 14e1e ->1e4c (last)
+eol 20e6 blanks (last)
+eol 20e8 char '"' call f0a8 ->20f2
+eol 20f0 name (last)
+eol 20f2 always call 14e1e ->1e4c (last)
+eol 20fa always or 2>fbe ->210e (last)
+eol 2102 blanks (last)
+eol 2104 keyword GROUPS ->210e
+eol 210a always ->2110 (last)
+eol 210e blanks (last)
+eol 2110 keyword ALL or 100>fbc ->214c
+eol 211a decimal ->2144 (last)
+eol 211e always call 152a8 (last)
+eol 2124 blanks ->2124
+eol 2128 char ',' ->2138
+eol 212c char '-' or 2000>fbc ->2138
+eol 2134 always ->217e (last)
+eol 2138 blanks ->2138
+eol 213c decimal ->2144
+eol 2140 always ->217e (last)
+eol 2144 always call 13bbc ->211e (last)
+eol 214c always call 152a8 (last)
+eol 2152 always call 13bbc (last)
+eol 2158 blanks ->2158
+eol 215c always (last)
+eol 215e keyword ENABLED or 0>fbc ->219a
+eol 2168 keyword DISABLED or 4000>fbc ->219a
+eol 2172 always call 152c0 or 0>fbc ->219a (last)
+eol 217e keyword ENABLED or 0>fbc ->219a
+eol 2188 keyword DISABLED or 4000>fbc ->219a
+eol 2192 always or 40>fbe ->21a2 (last)
+eol 219a always call 14fc8 ->1e4c (last)
+eol 21a2 always call 152c0 or 0>fbc ->219a (last)
+eol 21ae blanks ->21ae
+eol 21b2 sub 256a call 1433e ->1e4c (last)
+eol 21bc blanks (last)
+eol 21be keyword VIEW ->21c8
+eol 21c4 always ->21ca (last)
+eol 21c8 blanks (last)
+eol 21ca sub 256a call 14372 ->1e4c (last)
+eol 21d4 blanks (last)
+eol 21d6 keyword LIMIT (last)
+eol 21da blanks (last)
+eol 21dc decimal ->21e8
+eol 21e0 keyword NONE or 4000>fbc (last)
+eol 21e8 always call 14da6 ->1e4c (last)
+eol 21f0 blanks (last)
+eol 21f2 keyword LOCAL or 10>fbc ->2218
+eol 21fc keyword DYNAMIC or 13>fbc ->2218
+eol 2206 keyword NONE or 12>fbc ->2218
+eol 2210 keyword REMOTE or 11>fbc (last)
+eol 2218 always call 137c4 ->1e4c (last)
+eol 2220 sub 255a call 1430a ->1e4c (last)
+eol 222a sub 255a call 13982 ->1e4c (last)
+eol 2234 sub 255a call 13ee4 ->1e4c (last)
+eol 223e blanks (last)
+eol 2240 keyword MODIFICATION ->224a
+eol 2246 always ->224c (last)
+eol 224a blanks (last)
+eol 224c sub 256a call 143da ->1e4c (last)
+eol 2256 blanks (last)
+eol 2258 keyword LOADING ->2262
+eol 225e always ->2264 (last)
+eol 2262 blanks (last)
+eol 2264 sub 256a call 143a6 ->1e4c (last)
+eol 226e always call 15292 (last)
+eol 2274 blanks call 15f52 or 2000>fbc (last)
+eol 227e keyword CIRCUIT or 1>fbc ->239a
+eol 2288 keyword KEEPALIVE or 2>fbc ->239a
+eol 2292 keyword INACTIVITY or 4>fbc ->239a
+eol 229c keyword MULTICAST or 8>fbc ->239a
+eol 22a6 keyword SERVICES ->23f6
+eol 22ac keyword GROUPS or 2>fbe ->2400
+eol 22b6 keyword IDENTIFICATION or 1>fbc ->24c4
+eol 22c0 keyword CONSOLE or 1>fbc ->24a6
+eol 22ca keyword NUMBER or 2>fbc ->23c6
+eol 22d4 keyword RETRANSMIT or 4>fbc ->2490
+eol 22de keyword NODES or 10>fbc ->236e
+eol 22e8 keyword SOFTWARE ->24b8
+eol 22ee keyword NAME or 2>fbc ->24b8
+eol 22f8 keyword PRIVILEGED or 1>fbc ->23b0
+eol 2302 keyword MAINTENANCE or 2>fbc ->23b0
+eol 230c keyword PROMPT or 20>fbc ->23e6
+eol 2316 keyword HEARTBEAT or 0>fbc ->24f6
+eol 2320 keyword ODT or 1>fbc ->24f6
+eol 232a keyword DUMP or 2>fbc ->24f6
+eol 2334 keyword LOCK or 3>fbc ->24f6
+eol 233e keyword BROADCAST or 4>fbc ->24f6
+eol 2348 keyword ANNOUNCEMENTS or 6>fbc ->24f6
+eol 2352 keyword SESSIONS or 8>fbc ->237e
+eol 235c keyword QUEUE ->24d4
+eol 2362 keyword LOGIN ->2488
+eol 2368 keyword PASSWORD ->2480 (last)
+eol 236e blanks (last)
+eol 2370 keyword LIMIT ->237a
+eol 2376 always ->23d2 (last)
+eol 237a blanks ->23d2 (last)
+eol 237e blanks (last)
+eol 2380 keyword LIMIT (last)
+eol 2384 blanks (last)
+eol 2386 keyword NONE or 100>fbc ->2392
+eol 2390 decimal (last)
+eol 2392 always call 156a8 ->2500 (last)
+eol 239a blanks (last)
+eol 239c keyword TIMER ->23a6
+eol 23a2 always ->23a8 (last)
+eol 23a6 blanks (last)
+eol 23a8 decimal call 13d6c ->2500 (last)
+eol 23b0 blanks (last)
+eol 23b2 keyword PASSWORD (last)
+eol 23b6 blanks (last)
+eol 23b8 char '"' call f0a8 (last)
+eol 23be always call 155f2 ->2500 (last)
+eol 23c6 blanks (last)
+eol 23c8 decimal call 156a8 ->2500 (last)
+eol 23d0 blanks (last)
+eol 23d2 decimal ->23de
+eol 23d6 keyword NONE or 100>fbc (last)
+eol 23de always call 156a8 ->2500 (last)
+eol 23e6 blanks (last)
+eol 23e8 char '"' call f0a8 (last)
+eol 23ee always call 154b2 ->2500 (last)
+eol 23f6 blanks (last)
+eol 23f8 keyword GROUPS or 2>fbe (last)
+eol 2400 blanks (last)
+eol 2402 keyword ALL or 100>fbc ->243e
+eol 240c decimal ->2436 (last)
+eol 2410 always call 152a8 (last)
+eol 2416 blanks ->2416
+eol 241a char ',' ->242a
+eol 241e char '-' or 10>fbc ->242a
+eol 2426 always ->2450 (last)
+eol 242a blanks ->242a
+eol 242e decimal ->2436
+eol 2432 always ->2450 (last)
+eol 2436 always call 15dd0 ->2410 (last)
+eol 243e always call 152a8 (last)
+eol 2444 always call 15dd0 (last)
+eol 244a blanks ->244a
+eol 244e always (last)
+eol 2450 keyword ENABLED or 0>fbc ->246c
+eol 245a keyword DISABLED or 4000>fbc ->246c
+eol 2464 always or 40>fbe ->2474 (last)
+eol 246c always call 14fc8 ->2500 (last)
+eol 2474 always call 152c0 or 0>fbc ->246c (last)
+eol 2480 blanks (last)
+eol 2482 keyword LIMIT ->23d0 (last)
+eol 2488 blanks (last)
+eol 248a keyword PASSWORD ->23b6 (last)
+eol 2490 blanks (last)
+eol 2492 keyword LIMIT ->249c
+eol 2498 always ->249e (last)
+eol 249c blanks (last)
+eol 249e decimal call 156a8 ->2500 (last)
+eol 24a6 blanks (last)
+eol 24a8 keyword PORTS ->23d0
+eol 24ae keyword TERMINALS ->23d0
+eol 24b4 always ->23d2 (last)
+eol 24b8 blanks (last)
+eol 24ba name (last)
+eol 24bc always call 1552c ->2500 (last)
+eol 24c4 blanks (last)
+eol 24c6 char '"' call f0a8 (last)
+eol 24cc always call 1552c ->2500 (last)
+eol 24d4 blanks (last)
+eol 24d6 keyword LIMIT ->24e0
+eol 24dc always ->24e2 (last)
+eol 24e0 blanks (last)
+eol 24e2 decimal ->24ee
+eol 24e6 keyword NONE or 100>fbc (last)
+eol 24ee always call 1440e ->2500 (last)
+eol 24f6 sub 255a call 157e4 ->2500 (last)
+eol 2500 blanks ->2510
+eol 2504 end of line call 14f16 exit
+eol 250c char ',' ->2516 (last)
+eol 2510 char ',' ->2516
+eol 2514 always (last)
+eol 2516 blanks ->2516
+eol 251a end of line call 14f16 exit
+eol 2522 always call 1529e ->227e (last)
+eol 252a blanks (last)
+eol 252c keyword LIMIT call 152c0 ->1c24
+eol 2536 keyword PASTHRU or 2>fbc ->254e
+eol 2540 keyword PASSALL or 1>fbc ->254e
+eol 254a keyword INTERACTIVE (last)
+eol 254e blanks ->254e
+eol 2552 end of line call 139be exit (last)
+eol 255a blanks ->256a
+eol 255e name call f6c0 or 1000>111a exit (last)
+eol 256a keyword ENABLED or 0>fbc exit
+eol 2574 keyword DISABLED or 4000>fbc exit
+eol 257e name call f6c0 or 1000>111a exit (last)
+eol 258a decimal ->25bc (last)
+eol 258e always call 152a8 (last)
+eol 2594 blanks ->2594
+eol 2598 char ',' ->25ac
+eol 259c char '-' or 2000>fbc ->25ac
+eol 25a4 always call 152c0 exit (last)
+eol 25ac blanks ->25ac
+eol 25b0 decimal ->25bc
+eol 25b4 always call 152c0 exit (last)
+eol 25bc always call f8ec ->258e (last)
+label 25c4 syntax_backwards
+eol 25c4 blanks ->25c4
+eol 25c8 end of line call f98c exit (last)
+label 25d0 syntax_broadcast
+eol 25d0 blanks (last)
+eol 25d2 keyword TERMINALS ->25e6
+eol 25d8 keyword ALL or ffff>1012 ->25f6
+eol 25e2 keyword PORTS (last)
+eol 25e6 blanks (last)
+eol 25e8 keyword ALL or ffff>1012 ->25f6
+eol 25f2 sub 258a (last)
+eol 25f6 blanks (last)
+eol 25f8 char '"' call f0a8 ->2608
+eol 2600 always or 40>fbc ->2614 (last)
+eol 2608 blanks ->2608
+eol 260c end of line call ec0a exit (last)
+eol 2614 always call f0a8 (last)
+eol 261a always call ec0a exit (last)
+label 2622 syntax_connect
+eol 2622 end of line or 2000>fbc ->26d6
+eol 262a blanks call 152a8 (last)
+eol 2630 keyword TERMINALS ->26de
+eol 2636 keyword PORTS ->26de
+eol 263c always (last)
+eol 263e keyword HOSTS ->2648
+eol 2644 always ->265e (last)
+eol 2648 blanks call 152a8 ->265e
+eol 2650 end of line or 2000>fbc ->26d6
+eol 2658 always call 152c0 (last)
+eol 265e keyword SERVICES ->2668
+eol 2664 always ->267a (last)
+eol 2668 blanks ->267a
+eol 266c end of line or 2000>fbc ->26d6
+eol 2674 always call 152c0 (last)
+eol 267a end of line or 2000>fbc ->26d6
+eol 2682 name call f77e (last)
+eol 2688 end of line ->26d6
+eol 268c blanks (last)
+eol 268e end of line ->26d6
+eol 2692 keyword DESTINATION call fc96 or 2>fbc ->26c2
+eol 26a0 keyword NODES or 1>fbc (last)
+eol 26a8 blanks (last)
+eol 26aa name call f766 (last)
+eol 26b0 end of line ->26d6
+eol 26b4 blanks (last)
+eol 26b6 end of line ->26d6
+eol 26ba keyword DESTINATION or 2>fbc (last)
+eol 26c2 blanks (last)
+eol 26c4 name call f76e (last)
+eol 26ca blanks ->26ca
+eol 26ce end of line call fa1a exit (last)
+eol 26d6 always call fa1a exit (last)
+eol 26de blanks ->26ea
+eol 26e2 always call 152c0 ->267a (last)
+eol 26ea decimal call f850 or 800>fbc ->26fa
+eol 26f6 always ->2704 (last)
+eol 26fa end of line or 2000>fbc ->26d6
+eol 2702 blanks (last)
+eol 2704 always call 152a8 ->263e (last)
+label 270c syntax_crash
+eol 270c end of line call 1ad2e exit
+eol 2714 blanks (last)
+eol 2716 end of line call 1ad2e exit
+eol 271e always (last)
+eol 2720 decimal (last)
+eol 2722 blanks ->2722
+eol 2726 end of line call 1ad2e exit (last)
+label 272e syntax_disconnect
+eol 272e end of line call fcca exit
+eol 2736 blanks (last)
+eol 2738 keyword PORTS ->275c
+eol 273e keyword TERMINALS ->275c
+eol 2744 keyword SESSIONS ->2788
+eol 274a keyword ALL or 200>fbc ->27a2
+eol 2754 end of line call fcca exit (last)
+eol 275c blanks (last)
+eol 275e decimal call f850 or 800>fbc (last)
+eol 2768 end of line call fcca exit
+eol 2770 blanks (last)
+eol 2772 end of line call fcca exit
+eol 277a keyword ALL or 200>fbc ->27a2
+eol 2784 keyword SESSIONS (last)
+eol 2788 end of line call fcca exit
+eol 2790 blanks (last)
+eol 2792 keyword ALL or 200>fbc ->27a2
+eol 279c decimal or 20>fbc (last)
+eol 27a2 blanks ->27a2
+eol 27a6 end of line call fcca exit (last)
+label 27ae syntax_forwards
+eol 27ae blanks ->27ae
+eol 27b2 end of line call fdfe exit (last)
+label 27ba syntax_initialize
+eol 27ba end of line call 1ad52 exit
+eol 27c2 blanks (last)
+eol 27c4 keyword SERVER ->27ce
+eol 27ca always ->27d8 (last)
+eol 27ce end of line call 1ad52 exit
+eol 27d6 blanks (last)
+eol 27d8 end of line call 1ad52 exit
+eol 27e0 keyword ABORT or 2>fbc ->286a
+eol 27ea keyword CANCEL or 2>fbc ->286a
+eol 27f4 always (last)
+eol 27f6 keyword DIAGNOSE ->283c
+eol 27fc keyword DISABLED or 4000>fbc ->282c
+eol 2806 keyword DELAY ->2824
+eol 280c keyword COUNT ->2860
+eol 2812 keyword LOOP or 1>fbc ->282c
+eol 281c end of line call 1ad52 exit (last)
+eol 2824 blanks (last)
+eol 2826 decimal call 1ae28 (last)
+eol 282c blanks ->282c
+eol 2830 end of line call 1ad52 exit
+eol 2838 always ->27f6 (last)
+eol 283c blanks call 152a8 (last)
+eol 2842 keyword BRIEF or 4>11c4 ->282c
+eol 284c keyword FULL ->2876
+eol 2852 keyword NORMAL ->282c (last)
+eol 2858 hex call 1ae44 ->282c (last)
+eol 2860 blanks (last)
+eol 2862 decimal call 1ae06 ->282c (last)
+eol 286a blanks ->286a
+eol 286e end of line call 1ad52 exit (last)
+eol 2876 blanks or 80>11c4 ->282c
+eol 287e end of line or 80>11c4 ->288e
+eol 2886 always call 152c0 ->2858 (last)
+eol 288e always call 1ad52 exit (last)
+label 2896 syntax_list
+eol 2896 always call 152a8 (last)
+eol 289c blanks (last)
+eol 289e keyword SERVER or 4000>fbc ->2e50
+eol 28a8 keyword SERVICES ->28c2
+eol 28ae keyword TERMINALS or 4000>fbc ->2ca2
+eol 28b8 keyword PORTS or 4000>fbc ->2ca2 (last)
+eol 28c2 end of line ->293e
+eol 28c6 blanks call 152a8 (last)
+eol 28cc keyword CHARACTERISTICS ->28ea
+eol 28d2 keyword FULL ->28fa
+eol 28d8 keyword LOCAL ->290a
+eol 28de name or 4>fbc ->2930
+eol 28e6 end of line ->293e (last)
+eol 28ea end of line ->293e
+eol 28ee blanks ->2938
+eol 28f2 always call 152c0 ->292a (last)
+eol 28fa end of line ->293e
+eol 28fe blanks ->2938
+eol 2902 always call 152c0 ->292a (last)
+eol 290a end of line ->293e
+eol 290e blanks ->291a
+eol 2912 always call 152c0 ->292a (last)
+eol 291a keyword CHARACTERISTICS ->2938
+eol 2920 keyword FULL ->2938
+eol 2926 end of line ->293e (last)
+eol 292a name or 4>fbc (last)
+eol 2930 blanks ->291a
+eol 2934 end of line ->293e (last)
+eol 2938 blanks ->2938
+eol 293c end of line (last)
+eol 293e always call 16d54 exit (last)
+label 2946 syntax_lock
+eol 2946 blanks ->2946
+eol 294a end of line call eebe exit (last)
+label 2952 syntax_logout
+eol 2952 end of line call f128 exit
+eol 295a blanks (last)
+eol 295c keyword TERMINALS call 152a8 or 2>fbc ->297e
+eol 296a end of line call f128 exit
+eol 2972 keyword PORTS call 152a8 or 2>fbc (last)
+eol 297e end of line call f128 exit
+eol 2986 blanks (last)
+eol 2988 end of line call f128 exit
+eol 2990 keyword ALL or ffff>1012 ->29a6
+eol 299a decimal call 152c0 or 800>fbc ->29b8 (last)
+eol 29a6 always or 800>fbc (last)
+eol 29ac blanks ->29ac
+eol 29b0 end of line call f306 exit (last)
+eol 29b8 blanks ->29b8
+eol 29bc sub 258a or 800>fbc ->29ac (last)
+label 29c6 syntax_loop
+eol 29c6 blanks (last)
+eol 29c8 keyword CIRCUIT ->29d2
+eol 29ce always ->29d4 (last)
+eol 29d2 blanks (last)
+eol 29d4 sub 3288 ->29da (last)
+eol 29da sub 3258 (last)
+eol 29de blanks ->29ea
+eol 29e2 end of line call 1ae78 exit (last)
+eol 29ea keyword HELP ->29fc
+eol 29f0 end of line call 1ae78 exit
+eol 29f8 always ->29fe (last)
+eol 29fc blanks (last)
+eol 29fe keyword RECEIVE or 8000>fbc ->2a1a
+eol 2a08 keyword TRANSMIT or 4000>fbc ->2a1a
+eol 2a12 keyword FULL or c000>fbc (last)
+eol 2a1a blanks (last)
+eol 2a1c keyword ASSISTANT or 2000>fbc ->2a2e
+eol 2a26 always or 2000>fbc ->2a36 (last)
+eol 2a2e blanks (last)
+eol 2a30 sub 3288 ->2a36 (last)
+eol 2a36 sub 3258 (last)
+eol 2a3a blanks ->2a3a
+eol 2a3e end of line call 1ae78 exit (last)
+label 2a46 syntax_monitor
+eol 2a46 end of line or 3>fbe ->2b8e
+eol 2a4e blanks (last)
+eol 2a50 keyword HOSTS or 4>fbe ->2ea0
+eol 2a5a keyword NODES or 0>fbe ->2b96
+eol 2a64 keyword QUEUE or 2>fbe ->2dba
+eol 2a6e keyword PORTS ->2ca2
+eol 2a74 keyword TERMINALS ->2ca2
+eol 2a7a keyword SERVER ->2e06
+eol 2a80 keyword SESSIONS ->3006
+eol 2a86 keyword USERS or 800>fbc ->306a
+eol 2a90 keyword SERVICES or 4>fbe ->2ede
+eol 2a9a keyword COUNTERS or 3>fbe ->2e90
+eol 2aa4 end of line or 3>fbe ->2b8e (last)
+label 2aac syntax_odt
+eol 2aac blanks ->2aac
+eol 2ab0 end of line call 1af84 exit (last)
+label 2ab8 syntax_remove
+eol 2ab8 blanks (last)
+eol 2aba keyword QUEUE (last)
+eol 2abe blanks (last)
+eol 2ac0 keyword ALL or 200>fbc ->2af6
+eol 2aca keyword NODES or 1>fbc ->2af2
+eol 2ad4 keyword SERVICES or 2>fbc ->2af2
+eol 2ade keyword ENTRY (last)
+eol 2ae2 blanks (last)
+eol 2ae4 keyword ALL or 200>fbc ->2af6
+eol 2aee decimal ->2af6 (last)
+eol 2af2 blanks (last)
+eol 2af4 name (last)
+eol 2af6 blanks ->2af6
+eol 2afa end of line call ed7c exit (last)
+label 2b02 syntax_resume
+eol 2b02 end of line call fe92 exit
+eol 2b0a blanks (last)
+eol 2b0c keyword SESSIONS or 800>fbc ->2b22
+eol 2b16 end of line call fe92 exit
+eol 2b1e always ->2b24 (last)
+eol 2b22 blanks (last)
+eol 2b24 decimal or 800>fbc (last)
+eol 2b2a blanks ->2b2a
+eol 2b2e end of line call fe92 exit (last)
+label 2b36 syntax_show
+eol 2b36 always call 152a8 (last)
+eol 2b3c blanks (last)
+eol 2b3e keyword TERMINALS ->2ca2
+eol 2b44 keyword HOSTS or 4>fbe ->2ea0
+eol 2b4e keyword PORTS ->2ca2
+eol 2b54 keyword NODES or 0>fbe ->2b96
+eol 2b5e keyword SESSIONS ->3006
+eol 2b64 keyword USERS or 800>fbc ->306a
+eol 2b6e keyword COUNTERS ->2e88
+eol 2b74 keyword SERVER ->2e06
+eol 2b7a keyword SERVICES or 4>fbe ->2ede
+eol 2b84 keyword QUEUE or 2>fbe ->2dba (last)
+eol 2b8e always call 16212 exit (last)
+eol 2b96 end of line ->2b8e
+eol 2b9a blanks (last)
+eol 2b9c always call 152a8 (last)
+eol 2ba2 keyword STATUS ->2c02
+eol 2ba8 keyword FULL ->2c02
+eol 2bae keyword BRIEF ->2c1a
+eol 2bb4 keyword ALL ->2bd2
+eol 2bba keyword COUNTERS ->2bea
+eol 2bc0 keyword SUMMARY ->2c1a
+eol 2bc6 name or 4>fbc ->2c5e
+eol 2bce end of line ->2b8e (last)
+eol 2bd2 end of line or 200>fbc ->2b8e
+eol 2bda blanks or 200>fbc ->2c2a
+eol 2be2 always call 152c0 ->2c58 (last)
+eol 2bea end of line or 2>fbc ->2b8e
+eol 2bf2 blanks or 2>fbc ->2c9a
+eol 2bfa always call 152c0 ->2c58 (last)
+eol 2c02 end of line or 1>fbc ->2b8e
+eol 2c0a blanks or 1>fbc ->2c9a
+eol 2c12 always call 152c0 ->2c58 (last)
+eol 2c1a end of line ->2b8e
+eol 2c1e blanks ->2c9a
+eol 2c22 always call 152c0 ->2c58 (last)
+eol 2c2a keyword BRIEF ->2c9a
+eol 2c30 keyword FULL or 1>fbc ->2c9a
+eol 2c3a keyword STATUS or 1>fbc ->2c9a
+eol 2c44 keyword COUNTERS or 2>fbc ->2c9a
+eol 2c4e keyword SUMMARY ->2c9a
+eol 2c54 end of line ->2b8e (last)
+eol 2c58 name or 4>fbc (last)
+eol 2c5e end of line or 1>fbc ->2b8e
+eol 2c66 blanks (last)
+eol 2c68 keyword BRIEF ->2c9a
+eol 2c6e keyword STATUS or 1>fbc ->2c9a
+eol 2c78 keyword FULL or 1>fbc ->2c9a
+eol 2c82 keyword COUNTERS or 2>fbc ->2c9a
+eol 2c8c keyword SUMMARY ->2c9a
+eol 2c92 end of line or 1>fbc ->2b8e (last)
+eol 2c9a blanks ->2c9a
+eol 2c9e end of line ->2b8e (last)
+eol 2ca2 end of line or 4>fbc ->2db2
+eol 2caa always call 152a8 (last)
+eol 2cb0 blanks (last)
+eol 2cb2 end of line or 4>fbc ->2db2
+eol 2cba decimal call 152c0 or 808>fbc ->2ce6
+eol 2cc6 keyword ALL call f898 or 808>fbc ->2cf4
+eol 2cd4 keyword ACCESS call f898 or 808>fbc ->2d10
+eol 2ce2 always ->2d64 (last)
+eol 2ce6 blanks ->2ce6
+eol 2cea sub 258a call f898 ->2d58 (last)
+eol 2cf4 always or ffff>1012 (last)
+eol 2cfa end of line or 60>fbc ->2db2
+eol 2d02 blanks (last)
+eol 2d04 end of line or 60>fbc ->2db2
+eol 2d0c always ->2d70 (last)
+eol 2d10 blanks ->2d10
+eol 2d14 always or ffff>1012 (last)
+eol 2d1a keyword LOCAL or 10>fbc ->2d42
+eol 2d24 keyword DYNAMIC or 13>fbc ->2d42
+eol 2d2e keyword NONE or 12>fbc ->2d42
+eol 2d38 keyword REMOTE or 11>fbc ->2d42 (last)
+eol 2d42 end of line or 60>fbc ->2db2
+eol 2d4a blanks (last)
+eol 2d4c end of line or 60>fbc ->2db2
+eol 2d54 always ->2d70 (last)
+eol 2d58 end of line or 4>fbc ->2db2
+eol 2d60 blanks ->2d64 (last)
+eol 2d64 end of line or 4>fbc ->2db2
+eol 2d6c always ->2d70 (last)
+eol 2d70 keyword STATUS or 20>fbc ->2dac
+eol 2d7a keyword BRIEF or 60>fbc ->2dac
+eol 2d84 keyword FULL or 4>fbc ->2dac
+eol 2d8e keyword CHARACTERISTICS or 4>fbc ->2dac
+eol 2d98 keyword COUNTERS or 40>fbc ->2dac
+eol 2da2 keyword SUMMARY or 60>fbc ->2dac (last)
+eol 2dac blanks ->2dac
+eol 2db0 end of line (last)
+eol 2db2 always or 1>fbe ->2b8e (last)
+eol 2dba end of line or 200>fbc ->2b8e
+eol 2dc2 blanks (last)
+eol 2dc4 keyword ALL or 200>fbc ->2dfe
+eol 2dce keyword NODES or 1>fbc ->2df4
+eol 2dd8 keyword PORTS or 2>fbc ->2dfa
+eol 2de2 keyword SERVICES or 4>fbc ->2df4
+eol 2dec end of line or 200>fbc ->2b8e (last)
+eol 2df4 blanks (last)
+eol 2df6 name ->2dfe (last)
+eol 2dfa blanks (last)
+eol 2dfc decimal (last)
+eol 2dfe blanks ->2dfe
+eol 2e02 end of line ->2b8e (last)
+eol 2e06 end of line or 4>fbc ->2e98
+eol 2e0e blanks (last)
+eol 2e10 keyword BRIEF or 20>fbc ->2e80
+eol 2e1a keyword FULL or 4>fbc ->2e80
+eol 2e24 keyword SUMMARY or 8>fbc ->2e80
+eol 2e2e keyword CHARACTERISTICS or 4>fbc ->2e80
+eol 2e38 keyword STATUS or 20>fbc ->2e80
+eol 2e42 keyword COUNTERS ->2e88
+eol 2e48 end of line or 4>fbc ->2e80 (last)
+eol 2e50 end of line or 4>fbc ->2e98
+eol 2e58 blanks (last)
+eol 2e5a keyword CHARACTERISTICS or 4>fbc ->2e80
+eol 2e64 keyword FULL or 4>fbc ->2e80
+eol 2e6e keyword SUMMARY or 8>fbc ->2e80
+eol 2e78 end of line or 4>fbc ->2e98 (last)
+eol 2e80 always or 7>fbe ->2e90 (last)
+eol 2e88 always or 3>fbe ->2e90 (last)
+eol 2e90 blanks ->2e90
+eol 2e94 end of line ->2b8e (last)
+eol 2e98 always or 7>fbe ->2b8e (last)
+eol 2ea0 end of line ->2b8e
+eol 2ea4 blanks call 152a8 (last)
+eol 2eaa keyword SERVICES ->2ec2
+eol 2eb0 keyword ALL ->2fae
+eol 2eb6 name or 4>fbc ->2fca
+eol 2ebe end of line ->2b8e (last)
+eol 2ec2 end of line ->2b8e
+eol 2ec6 blanks ->2ed2
+eol 2eca always call 152c0 ->2fc4 (last)
+eol 2ed2 end of line ->2b8e
+eol 2ed6 always call 152a8 ->2eea (last)
+eol 2ede end of line ->2b8e
+eol 2ee2 blanks (last)
+eol 2ee4 always call 152a8 (last)
+eol 2eea keyword ALL ->2fae
+eol 2ef0 keyword BRIEF ->2f68
+eol 2ef6 keyword CHARACTERISTICS ->2f20
+eol 2efc keyword LOCAL ->2f38
+eol 2f02 keyword FULL ->2f20
+eol 2f08 keyword STATUS ->2f50
+eol 2f0e keyword SUMMARY ->2f68
+eol 2f14 name or 4>fbc ->2fca
+eol 2f1c end of line ->2b8e (last)
+eol 2f20 end of line or 100>fbc ->2b8e
+eol 2f28 blanks or 100>fbc ->2fa6
+eol 2f30 always call 152c0 ->2fc4 (last)
+eol 2f38 end of line or 2>fbc ->2b8e
+eol 2f40 blanks or 2>fbc ->2f78
+eol 2f48 always call 152c0 ->2fc4 (last)
+eol 2f50 end of line or 1>fbc ->2b8e
+eol 2f58 blanks or 1>fbc ->2fa6
+eol 2f60 always call 152c0 ->2fc4 (last)
+eol 2f68 end of line ->2b8e
+eol 2f6c blanks ->2fa6
+eol 2f70 always call 152c0 ->2fc4 (last)
+eol 2f78 keyword BRIEF ->2fa6
+eol 2f7e keyword CHARACTERISTICS or 100>fbc ->2fa6
+eol 2f88 keyword FULL or 100>fbc ->2fa6
+eol 2f92 keyword STATUS or 1>fbc ->2fa6
+eol 2f9c keyword SUMMARY ->2fa6
+eol 2fa2 end of line ->2b8e (last)
+eol 2fa6 blanks ->2fa6
+eol 2faa end of line ->2b8e (last)
+eol 2fae end of line or 200>fbc ->2b8e
+eol 2fb6 blanks or 200>fbc ->2f78
+eol 2fbe always call 152c0 (last)
+eol 2fc4 name or 4>fbc (last)
+eol 2fca end of line or 1>fbc ->2b8e
+eol 2fd2 blanks (last)
+eol 2fd4 keyword BRIEF ->2fa6
+eol 2fda keyword CHARACTERISTICS or 100>fbc ->2fa6
+eol 2fe4 keyword FULL or 100>fbc ->2fa6
+eol 2fee keyword STATUS or 1>fbc ->2fa6
+eol 2ff8 keyword SUMMARY ->2fa6
+eol 2ffe end of line or 1>fbc ->2b8e (last)
+eol 3006 end of line ->3062
+eol 300a blanks (last)
+eol 300c keyword TERMINALS ->3030
+eol 3012 end of line ->3062
+eol 3016 keyword PORTS call 152a8 ->3030
+eol 3020 keyword ALL or 200>fbc (last)
+eol 3028 always or ffff>1012 ->305c (last)
+eol 3030 end of line ->3062
+eol 3034 blanks (last)
+eol 3036 decimal call 152c0 or 800>fbc ->304c
+eol 3042 keyword ALL or 200>fbc ->3028 (last)
+eol 304c blanks ->304c
+eol 3050 sub 258a call f898 or 200>fbc (last)
+eol 305c blanks ->305c
+eol 3060 end of line (last)
+eol 3062 always or 5>fbe ->2b8e (last)
+eol 306a blanks ->306a
+eol 306e end of line (last)
+eol 3070 always or 6>fbe ->2b8e (last)
+label 3078 syntax_test
+eol 3078 blanks ->3084
+eol 307c end of line call 1b040 exit (last)
+eol 3084 keyword PORTS ->30a0
+eol 308a keyword TERMINALS ->30a0
+eol 3090 keyword SERVICES ->3126
+eol 3096 keyword LOOP ->29c6
+eol 309c always ->30c8 (last)
+eol 30a0 blanks ->30ac
+eol 30a4 end of line call 1b040 exit (last)
+eol 30ac decimal call f850 or 800>fbc ->30bc
+eol 30b8 always ->30c8 (last)
+eol 30bc blanks ->30c8
+eol 30c0 end of line call 1b040 exit (last)
+eol 30c8 end of line call 1b040 exit
+eol 30d0 keyword COUNT ->3108
+eol 30d6 keyword WIDTH ->311c
+eol 30dc keyword LOOPBACK (last)
+eol 30e0 blanks ->30ec
+eol 30e4 always or 1>fbc ->30bc (last)
+eol 30ec keyword EXTERNAL or 1>fbc ->30bc
+eol 30f6 keyword INTERNAL or 2>fbc ->30bc
+eol 3100 always or 1>fbc ->30c8 (last)
+eol 3108 blanks (last)
+eol 310a keyword NONE call 1b3b2 ->30bc
+eol 3114 decimal call 1b386 ->30bc (last)
+eol 311c blanks (last)
+eol 311e decimal call 1b3be ->30bc (last)
+eol 3126 blanks call 1ac8a or 4>fbc (last)
+eol 3130 name call f77e (last)
+eol 3136 end of line ->31da
+eol 313a blanks (last)
+eol 313c keyword DESTINATION call fc96 or 2>fbc ->3176
+eol 314a keyword NODES or 1>fbc ->3158
+eol 3154 always ->3184 (last)
+eol 3158 blanks (last)
+eol 315a name call f766 (last)
+eol 3160 blanks ->3168
+eol 3164 always ->3184 (last)
+eol 3168 keyword DESTINATION or 2>fbc ->3176
+eol 3172 always ->3184 (last)
+eol 3176 blanks (last)
+eol 3178 name call f76e (last)
+eol 317e end of line ->31da
+eol 3182 blanks (last)
+eol 3184 end of line ->31da
+eol 3188 keyword WIDTH ->31b4
+eol 318e keyword COUNT ->31be
+eol 3194 keyword LOOPBACK (last)
+eol 3198 blanks (last)
+eol 319a keyword INTERNAL or 10>fbc ->31ac
+eol 31a4 keyword EXTERNAL or 20>fbc (last)
+eol 31ac always call 1aca4 ->317e (last)
+eol 31b4 blanks (last)
+eol 31b6 decimal call 1acd0 ->317e (last)
+eol 31be blanks (last)
+eol 31c0 keyword NONE or 40>fbc ->31d2
+eol 31ca decimal call 1acf6 ->317e (last)
+eol 31d2 always call 1acf6 ->317e (last)
+eol 31da always call fa1a exit (last)
+label 31e2 syntax_zero
+eol 31e2 blanks ->31ee
+eol 31e6 end of line call f4f6 exit (last)
+eol 31ee keyword COUNTERS ->31fc
+eol 31f4 end of line call f4f6 exit (last)
+eol 31fc blanks ->31fc
+eol 3200 keyword ALL ->321a
+eol 3206 keyword NODES ->3226
+eol 320c keyword PORTS ->3236
+eol 3212 end of line call f4f6 exit (last)
+eol 321a blanks ->321a
+eol 321e end of line call f3f8 exit (last)
+eol 3226 blanks (last)
+eol 3228 name (last)
+eol 322a blanks ->322a
+eol 322e end of line call f4b4 exit (last)
+eol 3236 blanks (last)
+eol 3238 end of line call f452 exit
+eol 3240 sub 258a call f86e or 800>fbc (last)
+eol 324c blanks ->324c
+eol 3250 end of line call f452 exit (last)
+eol 3258 hex call 1af3c (last)
+eol 325e char '-' (last)
+eol 3260 hex call 1af3c (last)
+eol 3266 char '-' (last)
+eol 3268 hex call 1af3c (last)
+eol 326e char '-' (last)
+eol 3270 hex call 1af3c (last)
+eol 3276 char '-' (last)
+eol 3278 hex call 1af3c (last)
+eol 327e char '-' (last)
+eol 3280 hex call 1af3c exit (last)
+eol 3288 keyword PHYSICAL ->3292
+eol 328e always ->32a2 (last)
+eol 3292 blanks ->32a2
+eol 3296 name call f6c0 or 1000>111a exit (last)
+eol 32a2 keyword ADDRESS ->32ac
+eol 32a8 always exit (last)
+eol 32ac blanks exit
+eol 32b0 name call f6c0 or 1000>111a exit (last)
+eol 32bc char 0x00
+label 32be syntax_help
+eol 32be blanks call 1bcb8 exit
+eol 32c6 end of line call 1bcb8 exit (last)
+data 3756 380a word
+eol 3756 blanks call f36c ->3764
+eol 375e always call f36c (last)
+eol 3764 keyword CLEAR ->163e
+eol 376a keyword PURGE or 8000>fbc ->163e
+eol 3774 keyword CRASH ->270c
+eol 377a keyword REMOVE ->2ab8
+eol 3780 keyword TEST call 1b372 ->3078
+eol 378a keyword SET or 0>fbc ->1680
+eol 3794 keyword DEFINE or 8000>fbc ->1680
+eol 379e keyword CONNECT ->2622
+eol 37a4 keyword DISCONNECT ->272e
+eol 37aa keyword SHOW ->2b36
+eol 37b0 keyword MONITOR or 8000>fbc ->2a46
+eol 37ba keyword ZERO ->31e2
+eol 37c0 keyword RESUME ->2b02
+eol 37c6 keyword LOCK ->2946
+eol 37cc keyword LOOP ->29c6
+eol 37d2 keyword LOGOUT ->2952
+eol 37d8 keyword HELP ->32be
+eol 37de keyword ODT ->2aac
+eol 37e4 keyword INITIALIZE call 1ae60 ->27ba
+eol 37ee keyword BROADCAST ->25d0
+eol 37f4 keyword FORWARDS ->27ae
+eol 37fa keyword BACKWARDS ->25c4
+eol 3800 keyword LIST ->2896
+eol 3806 end of line exit (last)
+note 32ce
+| The HELP topic tree, walked by the HELP code near 0x1bb88.  Each record
+| is 6 bytes: byte 0, bits 0-6, is the help text number (an index into the
+| text pointer table at 0x212dc; 0 is the HELP screen itself), bit 7 marks
+| the last record of a list; byte 1 is not understood; the long is the
+| address of the list of subtopics in bits 1-30 (0x80000000 = none), bit 0
+| a flag.  help_tree is the root; help_tree_alt at 0x3736 is a second
+| list used by the code at 0x1b8fa.
+label 32ce help_tree
+data 32ce 374e struct:b,b,l
+label 3736 help_tree_alt
+note 374e
+| A single transition (name, call 0xf6c0, success) entered past its type
+| byte at 0x374f by the code at 0x1b5fe, which calls the name handler
+| directly.
+data 374e 374f byte
+eol 374e type 0x88: name
+data 374f 3756 byte
+eol 374f flags 0x29, routine 0xf6c0, target 0 (success)
+label 3756 command_syntax
+note 3756
+| The top level of the command syntax: optional leading blanks, then the
+| command keyword, which leads to the command's own states.
+label 380a keyword_strings
+data 380a 3d74 byte
+note 3d74
+| The state tables of three state machines, read by lat_fsm_event
+| (0xa654): a table of pointers by state (2, 4, 6, ...), each to a row of
+| longs by event (1, 2, ...).  A long holds the new state in its high
+| byte (0 = no change) and the action routine in the low 24 bits (0 =
+| none).  circuit_fsm: the LAT virtual circuit (state at +0x1b of the
+| circuit block, event at +0x1d, 0xa620); session_fsm: the LAT session
+| (state at +0x41, event at +0x42, 0xa63a); port_fsm2: a port state
+| machine kept at +0x33d of the port block (event at +0x33e, 0x1d490).
+| port_fsm (0x3da8) is different: each state's row is a list of 6-byte
+| records (event byte, new state byte, routine long) ending with a zero
+| word, read by 0xd872 (state at +0x156 of the port block, event at
+| +0x157).  The routine 0x5404 is the "impossible event" bugcheck.
+immlabel 3d74
+immlabel 3d90
+immlabel 3da8
+immlabel 3de0
+label 3d74 circuit_fsm_table
+data 3d74 3d90 ptr
+eol 3d74 state 02
+label 3dfc circuit_fsm_st02
+data 3dfc 3e28 long
+eol 3dfc event 1: call 9126
+eol 3e00 event 2: call 9126
+eol 3e04 event 3: ignored
+eol 3e08 event 4: call a6b6
+eol 3e0c event 5: call c0a4 -> state 06
+eol 3e10 event 6: call cf06
+eol 3e14 event 7: call a67e
+eol 3e18 event 8: ignored
+eol 3e1c event 9: ignored
+eol 3e20 event 10: call a67e
+eol 3e24 event 11: ignored
+eol 3d78 state 04
+label 3e28 circuit_fsm_st04
+data 3e28 3e54 long
+eol 3e28 event 1: ignored
+eol 3e2c event 2: call 9126
+eol 3e30 event 3: -> state 06
+eol 3e34 event 4: call a6b6
+eol 3e38 event 5: -> state 06
+eol 3e3c event 6: call cf06
+eol 3e40 event 7: call 9776
+eol 3e44 event 8: ignored
+eol 3e48 event 9: ignored
+eol 3e4c event 10: -> state 06
+eol 3e50 event 11: -> state 06
+eol 3d7c state 06
+label 3e54 circuit_fsm_st06
+data 3e54 3e80 long
+eol 3e54 event 1: call 8b02
+eol 3e58 event 2: call 9126
+eol 3e5c event 3: ignored
+eol 3e60 event 4: call a6b6
+eol 3e64 event 5: ignored
+eol 3e68 event 6: call cf06
+eol 3e6c event 7: call 9776
+eol 3e70 event 8: ignored
+eol 3e74 event 9: ignored
+eol 3e78 event 10: ignored
+eol 3e7c event 11: ignored
+eol 3d80 state 08
+label 3e80 circuit_fsm_st08
+data 3e80 3eac long
+eol 3e80 event 1: call 9126
+eol 3e84 event 2: call 9126
+eol 3e88 event 3: call a6b6
+eol 3e8c event 4: call a6b6
+eol 3e90 event 5: call bb4a
+eol 3e94 event 6: call cf06
+eol 3e98 event 7: call c0a4 -> state 0c
+eol 3e9c event 8: call 905e
+eol 3ea0 event 9: ignored
+eol 3ea4 event 10: call 905e
+eol 3ea8 event 11: ignored
+eol 3d84 state 0a
+label 3eac circuit_fsm_st0a
+data 3eac 3ed8 long
+eol 3eac event 1: call 5404
+eol 3eb0 event 2: call 5404
+eol 3eb4 event 3: call a6b6
+eol 3eb8 event 4: call a6b6
+eol 3ebc event 5: call bb4a -> state 08
+eol 3ec0 event 6: call cf06
+eol 3ec4 event 7: call 9776 -> state 0c
+eol 3ec8 event 8: call 905e -> state 0c
+eol 3ecc event 9: call 905e -> state 0c
+eol 3ed0 event 10: call 905e -> state 0c
+eol 3ed4 event 11: call 905e -> state 0e
+eol 3d88 state 0c
+label 3ed8 circuit_fsm_st0c
+data 3ed8 3f04 long
+eol 3ed8 event 1: call 8b02
+eol 3edc event 2: call 9126
+eol 3ee0 event 3: call a6b6
+eol 3ee4 event 4: call a6b6
+eol 3ee8 event 5: call bb4a -> state 08
+eol 3eec event 6: call cf06
+eol 3ef0 event 7: call 9776
+eol 3ef4 event 8: call 905e
+eol 3ef8 event 9: call 905e
+eol 3efc event 10: call 905e
+eol 3f00 event 11: ignored
+eol 3d8c state 0e
+label 3f04 circuit_fsm_st0e
+data 3f04 3f30 long
+eol 3f04 event 1: call 9066
+eol 3f08 event 2: call 9066
+eol 3f0c event 3: call a6b6
+eol 3f10 event 4: call a6b6
+eol 3f14 event 5: call bb4a -> state 08
+eol 3f18 event 6: call cf06
+eol 3f1c event 7: call 9776 -> state 0c
+eol 3f20 event 8: call 905e
+eol 3f24 event 9: call 905e
+eol 3f28 event 10: call 905e
+eol 3f2c event 11: ignored
+label 3d90 session_fsm_table
+data 3d90 3da8 ptr
+eol 3d90 state 02
+label 3f30 session_fsm_st02
+data 3f30 3f54 long
+eol 3f30 event 1: call be98
+eol 3f34 event 2: call c74c
+eol 3f38 event 3: ignored
+eol 3f3c event 4: ignored
+eol 3f40 event 5: ignored
+eol 3f44 event 6: ignored
+eol 3f48 event 7: ignored
+eol 3f4c event 8: call c874
+eol 3f50 event 9: call c898
+eol 3d94 state 04
+label 3f54 session_fsm_st04
+data 3f54 3f78 long
+eol 3f54 event 1: call 5404
+eol 3f58 event 2: ignored
+eol 3f5c event 3: ignored
+eol 3f60 event 4: ignored
+eol 3f64 event 5: ignored
+eol 3f68 event 6: ignored
+eol 3f6c event 7: ignored
+eol 3f70 event 8: -> state 06
+eol 3f74 event 9: call c898 -> state 02
+eol 3d98 state 06
+label 3f78 session_fsm_st06
+data 3f78 3f9c long
+eol 3f78 event 1: call 5404
+eol 3f7c event 2: call c130 -> state 0a
+eol 3f80 event 3: ignored
+eol 3f84 event 4: call c898 -> state 02
+eol 3f88 event 5: ignored
+eol 3f8c event 6: ignored
+eol 3f90 event 7: ignored
+eol 3f94 event 8: ignored
+eol 3f98 event 9: -> state 0c
+eol 3d9c state 08
+label 3f9c session_fsm_st08
+data 3f9c 3fc0 long
+eol 3f9c event 1: call 5404
+eol 3fa0 event 2: ignored
+eol 3fa4 event 3: call c7bc -> state 02
+eol 3fa8 event 4: ignored
+eol 3fac event 5: ignored
+eol 3fb0 event 6: ignored
+eol 3fb4 event 7: ignored
+eol 3fb8 event 8: call c130 -> state 0a
+eol 3fbc event 9: call c74c -> state 02
+eol 3da0 state 0a
+label 3fc0 session_fsm_st0a
+data 3fc0 3fe4 long
+eol 3fc0 event 1: call 5404
+eol 3fc4 event 2: ignored
+eol 3fc8 event 3: call c7bc -> state 02
+eol 3fcc event 4: ignored
+eol 3fd0 event 5: call 9ed0
+eol 3fd4 event 6: ignored
+eol 3fd8 event 7: call c74c -> state 02
+eol 3fdc event 8: ignored
+eol 3fe0 event 9: call c74c -> state 02
+eol 3da4 state 0c
+label 3fe4 session_fsm_st0c
+data 3fe4 4008 long
+eol 3fe4 event 1: call 5404
+eol 3fe8 event 2: call c74c -> state 02
+eol 3fec event 3: ignored
+eol 3ff0 event 4: call c898 -> state 02
+eol 3ff4 event 5: ignored
+eol 3ff8 event 6: ignored
+eol 3ffc event 7: ignored
+eol 4000 event 8: ignored
+eol 4004 event 9: ignored
+label 3da8 port_fsm_table
+data 3da8 3de0 ptr
+eol 3da8 state 02
+label 4008 port_fsm_st02
+data 4008 4044 struct:b,b,l
+eol 4008 event 1: call dcf2
+eol 400e event 3: call d5c2
+eol 4014 event 4: call deda
+eol 401a event 5: call deda
+eol 4020 event 6: call deda
+eol 4026 event 7: call deda
+eol 402c event 9: call e11e
+eol 4032 event 11: call e11e
+eol 4038 event 13: call e11e
+eol 403e event 14: call d2d4
+data 4044 4046 word
+eol 4044 end of list
+eol 3dac state 04
+label 4046 port_fsm_st04
+data 4046 4048 word
+eol 4046 end of list
+eol 3db0 state 06
+label 4048 port_fsm_st06
+data 4048 404e struct:b,b,l
+eol 4048 event 3: call dda8
+data 404e 4050 word
+eol 404e end of list
+eol 3db4 state 08
+label 4050 port_fsm_st08
+data 4050 4068 struct:b,b,l
+eol 4050 event 1: call d8fc
+eol 4056 event 3: call dda8
+eol 405c event 12: call d8be
+eol 4062 event 14: call dda8
+data 4068 406a word
+eol 4068 end of list
+eol 3db8 state 0a
+label 406a port_fsm_st0a
+data 406a 4088 struct:b,b,l
+eol 406a event 1: call d8fc
+eol 4070 event 3: call dda8
+eol 4076 event 4: call dbee
+eol 407c event 12: call d8be
+eol 4082 event 14: call dda8
+data 4088 408a word
+eol 4088 end of list
+eol 3dbc state 0c
+label 408a port_fsm_st0c
+data 408a 40a2 struct:b,b,l
+eol 408a event 3: call dda8
+eol 4090 event 5: call dda8
+eol 4096 event 6: call dc26
+eol 409c event 8: call dc26
+data 40a2 40a4 word
+eol 40a2 end of list
+eol 3dc0 state 0e
+label 40a4 port_fsm_st0e
+data 40a4 40c8 struct:b,b,l
+eol 40a4 event 1: call dcf2
+eol 40aa event 3: call dda8
+eol 40b0 event 5: call dda8
+eol 40b6 event 6: call dd58
+eol 40bc event 7: call e1ec
+eol 40c2 event 9: call dd26
+data 40c8 40ca word
+eol 40c8 end of list
+eol 3dc4 state 10
+label 40ca port_fsm_st10
+data 40ca 40dc struct:b,b,l
+eol 40ca event 3: call dda8
+eol 40d0 event 5: call dda8
+eol 40d6 event 8: call dd58
+data 40dc 40de word
+eol 40dc end of list
+eol 3dc8 state 12
+label 40de port_fsm_st12
+data 40de 40ea struct:b,b,l
+eol 40de event 3: call dda8
+eol 40e4 event 4: call dbee
+data 40ea 40ec word
+eol 40ea end of list
+eol 3dcc state 14
+label 40ec port_fsm_st14
+data 40ec 40f8 struct:b,b,l
+eol 40ec event 3: call dda8
+eol 40f2 event 4: call dbee
+data 40f8 40fa word
+eol 40f8 end of list
+eol 3dd0 state 16
+label 40fa port_fsm_st16
+data 40fa 4112 struct:b,b,l
+eol 40fa event 3: call dda8
+eol 4100 event 4: call dbee
+eol 4106 event 6: call e1b4
+eol 410c event 7: call e1ec
+data 4112 4114 word
+eol 4112 end of list
+eol 3dd4 state 18
+label 4114 port_fsm_st18
+data 4114 4120 struct:b,b,l
+eol 4114 event 3: call dda8
+eol 411a event 4: call d988
+data 4120 4122 word
+eol 4120 end of list
+eol 3dd8 state 1a
+label 4122 port_fsm_st1a
+data 4122 414c struct:b,b,l
+eol 4122 event 3: call dda8
+eol 4128 event 4: call e0ca
+eol 412e event 6: call e0ca
+eol 4134 event 8: call e0ca
+eol 413a event 10: call e0ca
+eol 4140 event 12: call e0ca
+eol 4146 event 14: call dda8
+data 414c 414e word
+eol 414c end of list
+eol 3ddc state 1c
+label 414e port_fsm_st1c
+data 414e 4178 struct:b,b,l
+eol 414e event 3: call d5c2
+eol 4154 event 4: call e0ca
+eol 415a event 6: call e0ca
+eol 4160 event 8: call e0ca
+eol 4166 event 10: call e0ca
+eol 416c event 12: call e0ca
+eol 4172 event 14: call e0ca
+data 4178 417a word
+eol 4178 end of list
+label 3de0 port_fsm2_table
+data 3de0 3dfc ptr
+eol 3de0 state 02
+label 417a port_fsm2_st02
+data 417a 41aa long
+eol 417a event 1: call 1e160
+eol 417e event 2: call 1dd88 -> state 0c
+eol 4182 event 3: call 1ddb6 -> state 04
+eol 4186 event 4: call 1ded2 -> state 0a
+eol 418a event 5: call 1e522
+eol 418e event 6: call 1df2e -> state 0a
+eol 4192 event 7: call 1e522
+eol 4196 event 8: call 1e532
+eol 419a event 9: call 1e160
+eol 419e event 10: call 1e4f8 -> state 0e
+eol 41a2 event 11: call 1ddb2 -> state 02
+eol 41a6 event 12: call 1e4f8 -> state 0e
+eol 3de4 state 04
+label 41aa port_fsm2_st04
+data 41aa 41da long
+eol 41aa event 1: call 1e160
+eol 41ae event 2: call 1dd88 -> state 0c
+eol 41b2 event 3: call 1ddb6 -> state 04
+eol 41b6 event 4: call 1ded2 -> state 0a
+eol 41ba event 5: call 1e522
+eol 41be event 6: call 1df2e -> state 0a
+eol 41c2 event 7: call 1e522
+eol 41c6 event 8: call 1e532
+eol 41ca event 9: -> state 0a
+eol 41ce event 10: call 1e4f8 -> state 0e
+eol 41d2 event 11: call 1ddb6 -> state 04
+eol 41d6 event 12: call 1e4f8 -> state 0e
+eol 3de8 state 06
+label 41da port_fsm2_st06
+data 41da 420a long
+eol 41da event 1: call 1e160
+eol 41de event 2: call 1dd88 -> state 0c
+eol 41e2 event 3: call 1ddba -> state 08
+eol 41e6 event 4: ignored
+eol 41ea event 5: ignored
+eol 41ee event 6: ignored
+eol 41f2 event 7: ignored
+eol 41f6 event 8: call 1e532
+eol 41fa event 9: call 1e160
+eol 41fe event 10: call 1e160
+eol 4202 event 11: call 1e160
+eol 4206 event 12: call 1e4f8 -> state 0e
+eol 3dec state 08
+label 420a port_fsm2_st08
+data 420a 423a long
+eol 420a event 1: call 1e160
+eol 420e event 2: call 1dd88 -> state 0c
+eol 4212 event 3: call 1ddba -> state 08
+eol 4216 event 4: ignored
+eol 421a event 5: ignored
+eol 421e event 6: ignored
+eol 4222 event 7: ignored
+eol 4226 event 8: call 1e532
+eol 422a event 9: -> state 0a
+eol 422e event 10: -> state 06
+eol 4232 event 11: call 1ddba -> state 08
+eol 4236 event 12: -> state 06
+eol 3df0 state 0a
+label 423a port_fsm2_st0a
+data 423a 426a long
+eol 423a event 1: call 1e160
+eol 423e event 2: call 1dd88 -> state 0c
+eol 4242 event 3: call 1ddba -> state 08
+eol 4246 event 4: call 1ded2 -> state 0a
+eol 424a event 5: call 1dec0 -> state 06
+eol 424e event 6: call 1df2e -> state 0a
+eol 4252 event 7: call 1dec0 -> state 06
+eol 4256 event 8: call 1e532
+eol 425a event 9: ignored
+eol 425e event 10: ignored
+eol 4262 event 11: call 1de16 -> state 0a
+eol 4266 event 12: -> state 06
+eol 3df4 state 0c
+label 426a port_fsm2_st0c
+data 426a 429a long
+eol 426a event 1: call 1e160
+eol 426e event 2: call 1dd88 -> state 0c
+eol 4272 event 3: ignored
+eol 4276 event 4: ignored
+eol 427a event 5: ignored
+eol 427e event 6: ignored
+eol 4282 event 7: ignored
+eol 4286 event 8: call 1e532
+eol 428a event 9: -> state 0e
+eol 428e event 10: call 1e160
+eol 4292 event 11: call 1dd88 -> state 0c
+eol 4296 event 12: call 1e4f8 -> state 0e
+eol 3df8 state 0e
+label 429a port_fsm2_st0e
+data 429a 42ca long
+eol 429a event 1: ignored
+eol 429e event 2: ignored
+eol 42a2 event 3: ignored
+eol 42a6 event 4: ignored
+eol 42aa event 5: ignored
+eol 42ae event 6: ignored
+eol 42b2 event 7: ignored
+eol 42b6 event 8: ignored
+eol 42ba event 9: ignored
+eol 42be event 10: ignored
+eol 42c2 event 11: ignored
+eol 42c6 event 12: ignored
+
+# ---------------------------------------------------------- startup
+label 42ca system_init
+note 42ca
+| The startup code, entered from the jump at 0x1600 (and from the
+| bugcheck restart path at 0x5444 only as a checksum start address).  It
+| sets IPL 5 and the stack, clears RAM 0x800-0x15ff and the BSS
+| 0x30b00-0x5ccff, starts the timers and installs the vectors, copies
+| the Ethernet address from the PROM, takes the self-test results from
+| the ROM parameter block at 0x5ff00 and copies the server parameters
+| from NVRAM (or from the ROM defaults when the ROM reports the NVRAM
+| invalid).  It then sets up the memory pools, the eight port blocks, the
+| ports, the LANCE, the local LAT node and services, and enters the idle
+| loop at 0x5422 with interrupts enabled.
+eol 42ca IPL 5
+eol 42d4 stack top
+eol 42da clear 0x800-0x15ff (0x380 longs)
+eol 42e8 clear the BSS from 0x30b00 (0xb080 longs)
+eol 42fe timers and interrupt vectors
+eol 4302 initializing
+eol 430a copy the station address (odd bytes)
+eol 4320 the ROM parameter block
+eol 4326 +0x4a: self-test flags
+eol 4330 +0x4e: NVRAM status (bit 0: invalid)
+eol 433a LAT maximum frame size 1518
+eol 4342 LAT version 5, ECO 1, 0x40, 0
+eol 4358 0xa5 bytes of server parameters
+eol 436c NVRAM invalid: ROM defaults (+0x9e)
+eol 4380 no server name?
+eol 4396 make the default name LAT_<address>
+eol 43a0 no prompt?
+eol 43b0 default prompt "Local> "
+eol 43ce build the prompt string: LF CR LF prompt
+eol 43f6 permanent pool: one free block of 0x8844
+eol 440a dynamic pool, 0x18ff4 bytes
+eol 441e reserve pool, 0x4ff4 bytes
+eol 4432 small pool, 0x17f4 bytes
+eol 444a circuit timer (ms)
+eol 4456 VC timer in 10 ms ticks
+eol 4478 keepalive timer (seconds)
+eol 4482 ticks per second
+eol 448a seconds per minute
+eol 4492 +0xf2: random number from the ROM
+eol 44ae random delay
+eol 44b2 8 ports
+eol 44c6 port block, 0x352 bytes
+eol 44d4 port context block, 0x160 bytes
+eol 44f0 port block +0xcd
+eol 4502 context +0x128
+eol 4508 port number 1-8
+eol 450c +0x34c: jmp 0x107d4
+eol 4526 load the port parameters
+eol 4534 0xfe-byte buffer
+eol 4544 session block, 0x27e bytes
+eol 457c out of memory
+eol 4598 32 bytes of group codes
+eol 45ac message prefix for shutdown warnings
+eol 45c2 initialize the ports (d7: test flags)
+eol 45dc port test pattern, twice:
+eol 45e4 the characters 0x20-0x7e
+eol 45f2 then "*** DECserver 200 V3.3A Port Test ***"
+eol 4608 start the LANCE
+eol 461a LAT frame buffer
+eol 4630 make the allocations so far permanent:
+eol 4640 the pool now starts at the block just freed
+eol 464a ROM status bit 3
+eol 465a self-test flag 16
+eol 466a the local LAT node and services
+eol 466e initialization done
+eol 46b8 IPL 3
+eol 4716 any self-test failures?
+eol 472e no: DUART3 OPCR, control latch 0x51
+eol 4740 failures: control latch 0x53
+eol 474e DUART1 IP5
+eol 475e IPL 0
+eol 476e the idle loop
+note 4774
+| A copy of the default NVRAM port parameters (0x8c bytes, as in the ROM
+| at 0x183863 but with the port name "PORT-n" and 0x64 for 0x04) and of
+| the default server parameters (0xa4 bytes, as in the ROM at 0x1837be;
+| the load file name "PR0801ENG" and the passwords "SYSTEM" and
+| "ACCESS").  Nothing in the image refers to them by address.
+label 4774 default_port_params
+data 4774 4800 byte
+label 4800 default_server_params
+data 4800 48a4 byte
+
+func 48a4 lat_init_local
+note 48a4
+| Sets up the local LAT node: saves the registers around
+| lat_init_local_body.
+func 48b0 lat_init_local_body
+note 48b0
+| Builds the local node block (0x68 bytes, pointer in server_lat_state
+| 0xc86): the server name, the station address, LAT version 5 ECO 1,
+| frame size 1518, a 0x40-byte rating array, a counters block, state 7
+| and the identification, and inserts it into lat_node_list.  Then it
+| defines the services stored in NVRAM (lat_init_services) and builds the
+| service announcement transmit block (lat_mcast_block 0xc8c, 0x78 bytes)
+| with a 0x2da-byte frame addressed to the LAT multicast address
+| 09-00-2b-00-00-0f, type 0x6004.
+eol 48ba server_lat_state: the local node block
+eol 48c6 copy the server name to +8
+eol 48da station address at +0x48
+eol 48ea LAT version 5, ECO 1
+eol 48f6 frame size
+eol 48fc server group codes (0x86c)
+eol 4906 node's group/port authorization
+eol 4912 rating array, 0x40 bytes
+eol 4922 counters block, 0x38 bytes
+eol 4938 counters zeroed at seconds_count
+eol 4940 state 7: local, being set up
+eol 495e identification at +0x56
+eol 4990 one more node
+eol 49b0 send an announcement in a second
+eol 49b8 the frame, 0x2da bytes
+eol 49cc 09-00-2b-00-00-0f: LAT multicast
+eol 49d8 source: our station address
+eol 49e4 LAT
+
+func 49ea lat_init_services
+note 49ea
+| Defines the services stored in NVRAM: saves the registers around
+| lat_init_services_body.
+func 49f6 lat_init_services_body
+note 49f6
+| For each of the 10 NVRAM service blocks (NVRAM offset 0xa38, 0x8c
+| apart) that passed its checksum (bits 11-20 of the NVRAM status copy at
+| 0x8da are the failures) and has a name, copies 0x3a bytes to a scratch
+| block and defines the service (lat_define_service, 0x68ea) with its name
+| and identification, then copies 10 more bytes (from NVRAM +0x74) to
+| +0x2b of the service entry and computes its rating.  Counts the
+| services in nvram_service_count.  Bugcheck 0x226 if a definition fails.
+eol 4a02 the service blocks
+eol 4a06 10 blocks
+eol 4a08 0x3a bytes each
+eol 4a12 NVRAM status: checksum failures
+eol 4a18 bit 11 = service block 1
+eol 4a30 copy (odd bytes)
+eol 4a3e identification at +0x11
+eol 4a6a NVRAM +0x74: flags and ports
+eol 4a88 compute the rating
+eol 4a96 next block (0x8c addresses)
+eol 4aa8 bugcheck 0x226: cannot define service
+
+func 4abc shutdown
+note 4abc
+| Requests a shutdown (SHUTDOWN command or remote console): saves the
+| registers around shutdown_body.
+func 4ac8 shutdown_body
+note 4ac8
+| Argument: (4,a5) the delay in minutes (low word).  With a delay, sets
+| bit 1 of 0x8b1 (shutdown pending) and the minutes in shutdown_minutes,
+| and the first time sends the warning to the ports; the clock tick counts
+| down and calls here again with 0.  With no delay: stops the LAT virtual
+| circuits (lat_vc_send_stop, reason 3), sets each port's modem control
+| outputs off, clears CONFIG_LATCH and the modem outputs, reads the modem
+| inputs to clear them, and jumps to the ROM's restart entry (offset at
+| 0x5ff84 of the ROM parameter block) to load the system again.
+eol 4ac8 minutes
+eol 4ada shutdown pending
+eol 4ae2 already pending
+eol 4ae4 send the warning
+eol 4af0 any circuits?
+eol 4b10 stop reason 3?
+eol 4b2a port line off?
+eol 4b38 all control latch outputs off
+eol 4b40 modem control outputs off
+eol 4b4c read the modem status (clears it)
+eol 4b64 the ROM, at its restart offset
+
+func 4b72 timers_init
+note 4b72
+| Starts the three DUART timers and installs the system's interrupt
+| vectors.  DUART0's timer interrupts through vector 0x1dc to the DRAM
+| refresh and software watchdog routine (dram_refresh_isr); the table at 0x4e18 installs the other
+| handlers, among them the 100 Hz clock tick (clock_tick, vector 0x15c,
+| from the DUART1 timer).  ACR 0x40/0x41 selects the timer mode with IP2
+| as the clock (TIMER_CLK_H, 1.8432 MHz, on DUART0 and DUART1; DUART2's
+| IP2 is the DUART0 timer output; the DUART1 preset 0x47e0 gives about
+| 100 Hz, since each handler restarts its timer); OPCR 4 puts the timer on OP3.  Bit 0 of ACR 0x41 enables the
+| IP0 change interrupt.
+eol 4b72 watchdog: 0x14a0 refresh interrupts
+eol 4b82 DUART0
+eol 4b88 ACR: timer mode, clock IP2
+eol 4b8e CTUR/CTLR: preset 0x1b50
+eol 4b9a start counter
+eol 4b9e OPCR: OP3 = timer output
+eol 4ba4 install 24 vectors: word address, long
+eol 4bb8 DUART2: preset 0x17b8
+eol 4bca ACR: timer mode, IP2; IP0 change int.
+eol 4bda DUART1: preset 0x47e0 (100 Hz tick)
+label 4bfe dram_refresh_isr
+note 4bfe
+| The DUART0 timer interrupt (vector 0x1dc, REFRESH_TIM, about every 3.8
+| ms): the DRAM refresh.  The board has no refresh hardware; executing
+| the handler's 256 consecutive instruction words from RAM (the long run
+| of nop instructions) strobes all 256 DRAM rows (the row address is
+| A1-A8).  The handler also restarts the timer and counts the software
+| watchdog, watchdog_count, down; the idle loop sets it back to 0x14a0 on
+| every pass, and if it runs out (the idle loop has not run for about 20
+| seconds) the system bugchecks with code 0x299.
+eol 4bfe IPL 7
+eol 4c02 restart the timer
+eol 4df4 the idle loop has not run?
+label 4dfc watchdog_return
+eol 4dfe bugcheck 0x299: watchdog expired
+note 4e18
+| The interrupt vectors installed by timers_init: a word vector address
+| and a long handler address.  0x120-0x13c (vectors 72-79): the transmit
+| interrupts of ports 1-8; 0x1a0-0x1bc (104-111): the receive interrupts
+| of ports 1-8; 0x15c: the clock tick; 0x17c: the LANCE; 0x180-0x190:
+| the modem status changes (DSR, DCD, RI, CTS, SI); 0x1dc: the watchdog.
+label 4e18 vector_table
+data 4e18 4ea8 struct:w,c
+
+func 4ea8 lance_restart
+note 4ea8
+| Starts (or restarts) the LANCE: saves the registers around
+| lance_restart_body.
+func 4eb4 lance_restart_body
+note 4eb4
+| Initializes the LANCE with the station address (lance_init; the mode
+| argument is 0 when bit 0 of server_flags 0x865 is set, else 1), gives it
+| the four receive buffers at 0x59712 (0x600 bytes apart; the last with
+| flag 1) and starts it at IPL 2.
+eol 4eea receive buffers
+eol 4f16 next buffer
+eol 4f1e last buffer: flag 1
+eol 4f28 IPL 2
+note 4f40
+| An unreferenced fragment: pushes 2 and 0 and enters the bugcheck
+| (with an incomplete frame).
+eol 4f40 unreferenced
+label 4f4e lat_name_prefix
+data 4f4e 4f52 byte
+eol 4f4e "LAT_": prefix of the default server name
+label 4f52 port_test_banner
+data 4f52 4f78 byte
+note 4f78
+| The 128 characters allowed in a name (letters, digits, $ - _ . and the
+| 8-bit letters 0xc0-0xfd), searched by the name check at 0x15cc4.
+label 4f78 name_characters
+data 4f78 4ff8 byte
+data 4ff8 501a byte
+eol 4ff8 unreferenced: 0x10 "LAT_", "12345678", "PORT_"
+
+# ------------------------------------------------- memory management
+func 501a mem_alloc
+note 501a
+| Allocates a block from a memory pool.  Arguments: (4,a5) the size in
+| bytes (rounded up to even), (8,a5) the pool: permanent 0x30b00,
+| dynamic 0x3b700, reserve 0x54700 or small 0x39350.  Returns the data
+| address in a0 with the carry clear, or the carry set on failure.  A
+| pool is a chain of blocks in address order, each with an 8-byte
+| header: +0 the address of the next header with bit 0 set when this
+| block is in use, +4 the size of the data area; the pool's first long
+| is a header link only, and the last block (link 0) is the free rest of
+| the pool.  The first free block that fits is used, split when the rest
+| would hold at least 2 bytes of data.  On failure the permanent pool
+| bugchecks (0x226); the reserve pool tries the dynamic pool; otherwise
+| unused remote nodes are purged (purge_nodes) and the search is
+| repeated once before counting alloc_failures.  Allocations from the
+| dynamic pool update dyn_pool_used and memory_percent.
+eol 5020 size
+eol 5026 even
+eol 502a pool
+eol 502e link 0: the free rest of the pool
+eol 5032 needs size + header
+eol 503a permanent pool exhausted?
+eol 5044 bugcheck 0x226: out of memory
+eol 5058 first failure: purge nodes, retry
+eol 505c reserve pool: try the dynamic pool
+eol 5070 failed
+eol 507c block in use?
+eol 5086 room to split?
+eol 5090 fits exactly (or nearly)
+eol 509a split: header of the rest
+eol 50aa mark in use, link to the rest
+eol 50b2 the dynamic pool: count bytes in use
+eol 50d0 use the whole block
+eol 50de in use: follow the link
+
+func 50f0 mem_free
+note 50f0
+| Frees a block.  Arguments: (4,a5) the data address, (8,a5) the pool
+| (a block inside the small pool is always returned there; a block from
+| the reserve pool that lies in the dynamic pool goes back to the
+| dynamic pool).  Finds the header in the chain (bugcheck 0x217 with the
+| address if it is not there), marks it free and merges it with a free
+| neighbour on either side.
+eol 50f4 the header
+eol 50fc its size
+eol 5100 inside the small pool?
+eol 511c reserve pool, block from the dynamic?
+eol 5146 bugcheck 0x217: block not in the pool
+eol 5164 in use and the one?
+eol 5176 previous block free: merge into it
+eol 5196 previous in use: just mark it free
+eol 519e next block free: merge it too
+eol 51b8 the dynamic pool: count bytes in use
+
+func 51d4 purge_nodes
+note 51d4
+| Frees memory by deleting unused remote nodes: saves the registers
+| around purge_nodes_body.
+func 51e0 purge_nodes_body
+note 51e0
+| Deletes (lat_delete_node) every remote node in lat_node_list that is
+| not the local node, has no circuit in use (+0x51), is not reachable
+| with authorized ports, is not named by a queue entry and is not being
+| updated (+0x1a bits 5, 6).  Returns the carry clear if a node was
+| deleted and the node count is now below lat_node_limit, else set.
+eol 51e0 no node purged yet
+eol 51f4 not the local node
+eol 51fc circuits in use?
+eol 5202 reachable
+eol 520a with authorized ports?
+eol 5210 named by a queue entry?
+eol 5224 being updated?
+eol 5234 a node purged
+eol 5242 none purged?
+eol 524c under the node limit?
+
+# ------------------------------------------------------------ lists
+func 5268 list_append
+note 5268
+| Appends an element at the end of a list.  Arguments: (4,a5) the list
+| head (+0 first, +4 last), (8,a5) the element (+0 next, +4 previous).
+func 5278 list_remove
+note 5278
+| Removes an element from a list.  Arguments: (4,a5) the list head,
+| (8,a5) the element; with only one argument, removes the first element.
+| Follows the links from the head to find the predecessor; bugcheck
+| 0x216 (value: the element) if the element is not on the list.
+eol 5282 element given?
+eol 528e bugcheck 0x216: not on the list
+eol 52b2 the last element?
+eol 52c2 yes: the predecessor is now last
+func 52ce list_insert_sorted
+note 52ce
+| Inserts an element into a list kept in order of the 16-byte name at +9
+| of each element (a counted string at +8, padded).  Arguments: (4,a5)
+| the list head, (8,a5) the element.  Bugcheck 0x229 if the name is
+| already on the list.
+eol 52fa bugcheck 0x229: duplicate name
+eol 530e append at the end
+eol 5328 insert before (a0)
+
+func 533e memory_usage
+note 533e
+| Computes memory_percent from dyn_pool_used (1024 bytes per percent of
+| the 0x19000) and keeps its peak in memory_percent_peak.
+func 5374 dyn_alloc
+note 5374
+| Allocates d0 bytes from the dynamic pool (0x3b700).  Returns a0, and
+| the carry set on failure.
+func 5398 dyn_free
+note 5398
+| Frees the dynamic pool block at d0.
+func 53bc perm_alloc
+note 53bc
+| Allocates d0 bytes from the permanent pool (0x30b00); bugchecks if it
+| cannot.  Returns a0.
+func 53e0 perm_free
+note 53e0
+| Frees the permanent pool block at d0.
+
+# ------------------------------------------------------- bugchecks
+entry 5404 fsm_bad_event
+note 5404
+| The action of the state table entries that should never be used.  It
+| is called from lat_fsm_event with the event value and two return
+| addresses on the stack; it pushes the address of the call in its
+| caller and a zero long and enters the bugcheck.  The frame is not the
+| usual one (PC, SR, code, value), so the ROM shows the code as 0
+| (probably).
+label 540c bugcheck
+note 540c
+| The fatal bugcheck.  The caller pushes the PC (long), the SR (word),
+| the bugcheck code (word) and a value (long) and jumps here.  Sets bit 0
+| of the ROM parameter block flags (0x5ff48) and jumps to the ROM's
+| bugcheck routine at the offset kept in the parameter block (0x5ff82),
+| which prints message 913 and dumps or reloads.  Codes seen in
+| 0x1600-0x8000: 0x200 image checksum, 0x215 idle loop stack, 0x216 list
+| element missing, 0x217 freeing an unknown block, 0x221 NVRAM write
+| address, 0x226 out of memory, 0x228 service node slots full, 0x229
+| duplicate name or missing node, 0x232 node missing from a service,
+| 0x299 watchdog.
+eol 540c tell the ROM: bugcheck
+eol 5414 the ROM's bugcheck routine
+
+# ------------------------------------------------------- idle loop
+label 5422 idle_loop
+note 5422
+| The idle loop, the system's background.  Each pass sums the image
+| (0xbd00 longs from 0x1600) into d6, one long per iteration, and on each
+| iteration restarts the DUART2 timer, resets the watchdog, runs the
+| deferred work requested by bit 7 of 0x8b1 (0x1cfea) and the queue
+| service (lat_queue_service) when ports were freed (0x8e9), both at IPL
+| 3, and counts idle_count for the CPU utilization.  The first pass after
+| startup stores the sum in image_checksum (the first pass after a load,
+| with bit 5 of 0x5ff48 clear, stores it twice); later passes compare and
+| bugcheck 0x200 if the image has changed.  The ROM can ask for a LANCE
+| restart with bit 6 of 0x5ff36.
+eol 5422 stack must be empty
+eol 542a bugcheck 0x215: stack not empty
+eol 543e 0xbd00 longs: the image to 0x30a00
+eol 544a checksum
+eol 544c restart DUART2 timer (watchdog/LED?)
+eol 5452 reset the watchdog
+eol 545a deferred work requested?
+eol 5478 ports freed for the queue?
+eol 5494 IPL 0
+eol 549c count for cpu_percent
+eol 54a6 first pass?
+eol 54b0 yes: the reference sum
+eol 54b6 the image has run before?
+eol 54c0 no: take the sum again
+eol 54cc image changed?
+eol 54d4 bugcheck 0x200: image checksum
+eol 54e8 ROM asks for a LANCE restart?
+
+# ------------------------------------------------------ clock tick
+label 5512 clock_tick
+note 5512
+| The clock tick, 100 times a second (the DUART1 timer, vector 0x15c),
+| run at IPL 3.  Each tick: expires timers (timer_ticks), polls modem
+| changes, writes NVRAM (one byte), sends the MOP system ID when
+| sysid_countdown runs out, checks the LANCE (lance_check), passes
+| received LAT messages on, runs the LAT virtual circuit timers (circuit
+| events 1 and 2), and sends the frames on deferred_tx_queue.  Every
+| half second: the port +0x12b countdowns (port_logout) and receiver
+| restarts.  Every second: port seconds counters, group changes,
+| seconds_count and uptime_seconds, the node limit check, cpu_percent,
+| keepalive events (circuit event 3), queue status timers, the LAT
+| service announcement, the 30-second LAT connect retries, and every
+| minute the node reachability and port inactivity timers and the
+| shutdown countdown.
+eol 5516 IPL 3
+eol 551e restart the timer (acknowledge)
+eol 5524 timer queue
+eol 5534 expire timers
+eol 5538 modem change pending?
+eol 554e NVRAM writes pending?
+eol 555c MOP system ID due?
+eol 5570 send the system ID
+eol 557a LANCE check
+eol 558c restart the LANCE
+eol 5596 a LAT message being passed on?
+eol 55c2 next one
+eol 55e2 more on lat_rx_queue?
+eol 564e the circuit timers
+eol 565a +0x22: ticks to the circuit timer
+eol 566a reload
+eol 5686 stop reason 1?
+eol 56a2 circuit event 1
+eol 56ac circuit event 2
+eol 56b6 send the deferred frames
+eol 56f6 a second or half a second?
+eol 570a each port
+eol 5722 +0x12b: countdown (half seconds)
+eol 5748 receiver to restart?
+eol 5754 DUART command: reset receiver
+eol 575a DUART command: enable receiver
+eol 5768 port seconds counter
+eol 5770 a whole second?
+eol 577a group codes changed?
+eol 57a6 next second
+eol 57ae seconds counter
+eol 57b4 uptime
+eol 57ba node limit check due?
+eol 57ce delayed action (0x90c) pending?
+eol 57ec idle passes in this second
+eol 57fa 0xea00 / 100 passes per percent
+eol 580a 100 - idle percent
+eol 582e 0x8f0 countdown (bit 4 of 0x8b1)
+eol 5856 keepalive?
+eol 5876 circuit with its own count?
+eol 5884 circuit event 3
+eol 588e queue status timers
+eol 58a0 reload
+eol 58b2 send the queue status
+eol 58c2 announcement due?
+eol 58d4 announcements enabled?
+eol 58ea a minute or half a minute?
+eol 58fe each port's sessions
+eol 592e try the LAT connect again
+eol 5948 a whole minute
+eol 5950 the nodes
+eol 5964 +0x4e: minutes until unreachable
+eol 596a now unreachable
+eol 5984 port inactivity timers
+eol 5a0c execute a LOGOUT for the port
+eol 5a38 restart the timer
+eol 5a44 shutdown pending?
+eol 5a62 at 0 minutes: shut down now
+eol 5a70 warn at 5 minutes or less,
+eol 5a76 or every 30 minutes
+eol 5a90 return from the interrupt
+
+func 5a92 shutdown_warning
+note 5a92
+| Prints message 199 ("WARNING - ... shutdown in n minutes") on every
+| port with bit 4 of +0x14 set (fmt_print_raw), with the minutes from
+| shutdown_minutes in the argument block at lat_conn_params (0xcd4).
+func 5ae2 node_limit_check
+note 5ae2
+| When the node limit is reached and a port's connection is waiting with
+| status -2 or -0x13 at +0x132 of its context block, deletes the remote
+| nodes that are not in use (as purge_nodes); if the limit is still
+| reached, checks again in 31 seconds (node_purge_delay).
+label 5bb0 nvram_block_ends
+note 5bb0
+| The NVRAM block boundaries, as address offsets from 0x80001: each word
+| is the offset of a block's checksum byte (the first is -2).  Blocks:
+| server parameters, error log, a short block, 8 ports, 10 services and
+| one more.
+data 5bb0 5bdc word
+
+func 5bdc nvram_writer
+note 5bdc
+| Writes NVRAM in the background, one byte per clock tick: saves the
+| registers around nvram_writer_body.
+func 5be8 nvram_writer_body
+note 5be8
+| Takes the first request on nvram_write_queue.  While bytes remain, it
+| compares the next source byte with the NVRAM byte and writes it only
+| if it differs.  When the request is done it recomputes the checksum
+| of the NVRAM block that holds the last address (nvram_block_ends, an
+| additive sum of the block's bytes; bugcheck 0x221 if the address is in
+| no block), calls the request's completion routine and frees it.  When
+| the queue is empty it clears bit 0 of 0x8b1.
+eol 5c04 bytes left?
+eol 5c08 done: the block's checksum
+eol 5c1a start of the block
+eol 5c2e add up the block
+eol 5c46 bugcheck 0x221: no such NVRAM block
+eol 5c5a completion routine?
+eol 5c9a the NVRAM byte
+eol 5caa already the same?
+func 5cd2 nvram_store
+note 5cd2
+| Writes d0 to the NVRAM (a 2816A EEPROM) byte at a5.  A write must first
+| be armed: the rising edge of DUART1 OP2 (EEPROM_WRT_H) toggles the
+| write-enable flip-flop, which allows exactly one write and then disarms
+| itself.  Returns Z set (no progress) if DUART0 IP5 (WRT_ENA_L) shows
+| that the write is still armed, that is, the write did not happen.  The
+| NVRAM writer stores one byte per 10 ms clock tick, which leaves the
+| EEPROM its write time.
+eol 5cd2 set OP2: EEPROM_WRT_H low
+eol 5cda reset OP2: rising edge arms the write
+eol 5ce4 DUART0 IP5: WRT_ENA_L, still armed?
+func 5cee lat_vc_restart_lance
+note 5cee
+| For the circuit at a6: clears bit 0 of +0x3e, restarts the LANCE, counts
+| 0xb6a and sends on the circuit block's message at +0xc (0x92ee).
+func 5d2c nvram_write
+note 5d2c
+| Queues an NVRAM write: saves the registers around nvram_write_body.
+func 5d38 nvram_write_body
+note 5d38
+| Arguments: (4,a5) the source address, (8,a5) the NVRAM address offset
+| (word), (0xc,a5) the byte count (word), optional (0x10,a5) a completion
+| routine and (0x14,a5) its argument.  Builds a 0x18-byte request, appends
+| it to nvram_write_queue and sets bit 0 of 0x8b1.  Returns d0 = 1.
+
+# ----------------------------------------------------------- timers
+func 5d9a timer_start
+note 5d9a
+| Starts a timer: saves the registers around timer_start_body.
+func 5da6 timer_start_body
+note 5da6
+| Arguments: (4,a5) the timer id (word), (8,a5) the interval in ticks,
+| (0xc,a5) the routine, (0x10,a5) its argument, optional (0x14,a5) an
+| owner long.  Builds a 0x1e-byte entry and inserts it into timer_queue
+| in order of expiry.  When the time comes the clock tick calls the
+| routine with an a5 argument list of one argument.
+eol 5dd8 insert in order of expiry
+eol 5dde ticks already elapsed
+eol 5e2e make the expiry relative to timer_base
+func 5e38 timer_rebase
+note 5e38
+| Brings the timer queue up to date: saves the registers around
+| timer_rebase_body.
+func 5e44 timer_rebase_body
+note 5e44
+| Subtracts the ticks elapsed since timer_base was set from every entry,
+| then sets timer_ticks and timer_base to the first entry's expiry (0 if
+| the queue is empty).
+func 5e84 timer_expire
+note 5e84
+| Called from the clock tick when timer_ticks runs out: saves the
+| registers around timer_expire_body.
+func 5e90 timer_expire_body
+note 5e90
+| Removes every entry whose time has come, frees it and calls its
+| routine with its argument (a5 argument list), then rebases the queue.
+func 5ee6 timer_cancel
+note 5ee6
+| Cancels timers: saves the registers around timer_cancel_body.
+func 5ef2 timer_cancel_body
+note 5ef2
+| Arguments: (4,a5) the timer id (word, 0 = any), optional (8,a5) the
+| owner (0 = any).  Removes and frees every matching entry.
+
+# ----------------------------------------- LAT service announcements
+func 5f54 lat_announce_if_enabled
+note 5f54
+| Unless initializing, and if announcements are enabled (bit 6 of
+| server_flags 0x865), restarts the multicast countdown and sends a
+| service announcement now (lat_send_announcement).
+func 5f78 lat_rename_local
+note 5f78
+| After a server name change: saves the registers around
+| lat_rename_local_body.
+func 5f84 lat_rename_local_body
+note 5f84
+| Removes the local node from lat_node_list, copies the new server name
+| (0x812) into it, inserts it again (lat_node_insert), marks all fields
+| changed (lat_change_flags 0xff) and announces at once.
+func 5fd0 lat_send_announcement
+note 5fd0
+| Sends the LAT service announcement: saves the registers around
+| lat_send_announcement_body.
+func 5fdc lat_send_announcement_body
+note 5fdc
+| Unless the transmit block is busy (bit 4 of +8), rebuilds the
+| announcement in its frame when something changed (bit 1 of 0xc84):
+| the message header (lat_build_announcement), the services
+| (lat_build_service_list) and the trailing 01 01 00, sets the length
+| at +0x10 and transmits it (lat_transmit).  With no local services,
+| bit 0 of the node status (+0x19 of the frame) is set instead of being
+| rebuilt.
+eol 5fe2 transmit block busy?
+eol 5fea no local services?
+eol 6006 changed: build the message again
+func 6042 lat_build_announcement
+note 6042
+| Builds the header of the service announcement at a0: saves the
+| registers around lat_build_announcement_body.
+func 604e lat_build_announcement_body
+note 604e
+| Writes, from frame offset 0xe: message type 0x28, the circuit timer
+| (10 ms units), LAT versions 5, 5, 5 and ECO 1, the incarnation (+0x4f of
+| the local node; the first time the sum of 0x15 bytes at 0x3c700 starts
+| it), the change flags (lat_change_flags, then cleared), the frame size
+| (little-endian), the multicast timer, the node status, the group codes,
+| the node name and the identification, then the service count.  The
+| local node's reachability timer is set to 5 multicast periods.
+eol 6054 LAT message type: service announcement
+eol 605a circuit timer, 10 ms units
+eol 6066 high, low, current version
+eol 6072 ECO
+eol 6084 a seed for the incarnation
+eol 60c2 next incarnation
+eol 60ca change flags
+eol 60de frame size, little-endian
+eol 60ea multicast timer (seconds)
+eol 6100 group codes
+eol 6116 node name
+eol 6126 node identification
+eol 613c number of services
+func 6162 lat_build_service_list
+note 6162
+| Appends the local services to the announcement at a0: saves the
+| registers around lat_build_service_list_body.
+func 616e lat_build_service_list_body
+note 616e
+| For each service entry with bit 0 of +0x2b (offered here): the rating
+| (from the local node's rating array, by the entry's rating index), the
+| service name and the identification (or a zero byte).  Bugcheck 0x232
+| if the local node is not on the service's node list.
+eol 61f6 bugcheck 0x232: node not found
+
+func 620a lat_rx_directory
+note 620a
+| Receives a frame that is not for a virtual circuit (from the LANCE
+| receive code).  Arguments: (4,a5) the frame (destination at +0,
+| source at +6, type at +0xc, LAT message at +0xe), (8,a5) its length?
+| Other protocol types go to 0x1c6d2.  LAT Solicit Information (0x38),
+| Command (0x30), Status (0x34) and Response Information (0x3c) go to
+| lat_rx_directed; a service announcement (0x28) from a valid source
+| updates the node and service directory: a new node is created when the
+| node limit allows (after purging if necessary), and the change flags of
+| the message (d7; 0xff for a new node) select what is copied: group
+| codes (bit 0), description (bit 1), services (bits 2 and 4), ratings
+| (bit 3), node status and frame size (bit 7).  The frame is given back
+| to the LANCE at the end.
+eol 6212 initializing: ignore
+eol 621e LAT?
+eol 6226 no: another protocol
+eol 624e Solicit Information?
+eol 6264 service announcement?
+eol 626e multicast source address?
+eol 6276 check the message format
+eol 627c bad announcement
+eol 62a8 find the node
+eol 62b4 from ourselves?
+eol 62be node being deleted?
+eol 6318 known, reachable: incarnation same?
+eol 6326 next incarnation: only the changes
+eol 634e all changed
+eol 6366 common group codes?
+eol 6382 node limit reached?
+eol 6392 try to purge nodes
+eol 63a2 not stored
+eol 63b8 a new node block
+eol 63d8 state 1: reachable
+eol 6410 being updated
+eol 6416 Ethernet address changed?
+eol 6440 address changes
+eol 6458 group codes changed
+eol 6462 description changed
+eol 646c services changed
+eol 6488 ratings changed
+eol 6492 node status changed
+eol 64b0 update done
+eol 64c8 node status bit 0: not accepting
+eol 64e8 give the frame back to the LANCE
+func 6292 lat_node_set_timeout
+note 6292
+| Sets the node's reachability timeout (+0x4e, minutes) from the
+| multicast timer of the message: timer * 5 / 60 + 2.
+func 6510 lat_find_node
+note 6510
+| Finds the node in lat_node_list whose name equals the counted string at
+| lat_msg_node_name.  Returns a2 = the node block, or 0.
+func 6538 lat_parse_announcement
+note 6538
+| Checks the service announcement at a3 and finds its fields: the group
+| codes (at most 32 bytes), the node name (1-16 characters, changed to
+| upper case), the description, the services (at most 64, each name
+| 1-16 characters, upper case).  Sets lat_msg_node_name, lat_msg_node_desc,
+| lat_msg_services and lat_msg_end; returns the carry set if malformed.
+func 65b4 upcase
+note 65b4
+| Changes the d0+1 bytes at a0 to upper case (letters a-z and above).
+func 65ca lat_node_counters
+note 65ca
+| Makes sure the node a2 has its own counters block (+0x64, 0x38 bytes,
+| zeroed at seconds_count) instead of none or the shared block at 0xd58.
+| Returns the carry set if no memory.
+func 6602 lat_check_announcement
+note 6602
+| Accepts the announcement a3 only if its service classes include class 1
+| (interactive terminals), its LAT versions include 5 and its group codes
+| have a group in common with port_groups.  Returns the carry
+| set if the announcement is to be ignored.
+eol 661c low version above 5?
+eol 6624 high version below 5?
+eol 664c groups in common?
+func 6666 lat_node_set_description
+note 6666
+| Replaces the node's description (+0x56) with a copy of the one in the
+| message (at most 64 characters).
+func 669e lat_node_set_groups
+note 669e
+| For each port, sets or clears the port's bit in +0x5a of the node a2
+| according to whether the node's group codes (message at a3) share a
+| group with the port's authorized groups (+0x9a of the port block), and
+| copies the group codes to +0x1b of the node.
+func 6706 lat_node_update_services
+note 6706
+| Updates the services of the node a2 from the announcement: saves d7
+| around lat_node_update_services_body.
+func 6712 lat_node_update_services_body
+note 6712
+| Removes the node from all services (lat_node_unlink_services), then for
+| each service in the message finds or creates the service entry (in
+| lat_service_list, sorted) and adds the node with its rating and
+| identification (lat_service_add_node); stores the ratings
+| (lat_node_set_ratings).  On lack of memory deletes the node (or, if it
+| is in use, forgets its incarnation so the next announcement is taken
+| whole) and returns the carry set.
+eol 672c more than 4 services, no array yet?
+func 680a lat_service_add_node
+note 680a
+| Adds the node a2 to the service entry a1: saves the registers around
+| lat_service_add_node_body.
+func 6816 lat_service_add_node_body
+note 6816
+| d6 is the service's index in the node's rating array, d7 the length of
+| the identification at a5.  The first node goes in the entry itself
+| (+0x1a node, +0x19 index, +0x1e identification); others go in the
+| entry's list of node blocks at +0x22 (0x2e bytes, four nodes each:
+| +8 indexes, +0xc nodes, +0x1c identifications, +0x2c count).  Bugcheck
+| 0x228 if a block that claims room has none.  Returns d0 = -0xb and the
+| carry set if no memory.
+eol 6842 bugcheck 0x228: block full
+eol 68e4 unreferenced: return with the carry set
+func 68ea lat_define_service
+note 68ea
+| Defines a local service: saves the registers around
+| lat_define_service_body.
+func 68f6 lat_define_service_body
+note 68f6
+| Arguments: (4,a5) the name, (8,a5) its length, (0xc,a5) the
+| identification, (0x10,a5) its length (negative: keep the old one).  If
+| the service is already offered here, replaces the identification;
+| otherwise (at most 10 local services, else d0 = -0x15) makes a new
+| service entry (moving an existing remote entry to a new block), marks
+| it offered (+0x2b = 7), gives it the next rating index of the local
+| node and computes its rating.  Returns the carry set and d0 = -0xb if
+| no memory.
+func 6a06 lat_new_service_entry
+note 6a06
+| Allocates and clears a 0x36-byte service entry (a0 and a1) and marks
+| the services changed (bit 2 of lat_change_flags).  Carry set if no
+| memory.
+eol 6ade bugcheck 0x229: local node not found
+func 6b0a lat_delete_service
+note 6b0a
+| Deletes a local service: saves the registers around
+| lat_delete_service_body.
+func 6b16 lat_delete_service_body
+note 6b16
+| Arguments: (4,a5) the name, (8,a5) its length (negative: every local
+| service).  Refuses (d0 = -0xa) while the service is in use
+| (lat_service_in_use).  Removes the local node from the service entry,
+| freeing the entry when no other node offers it, and announces the
+| change.  Returns d0 = 1, or -2 if there is no such service.
+eol 6baa bugcheck 0x232: node not found
+func 6c5a lat_service_in_use
+note 6c5a
+| Returns the carry set if the service entry a2 is in use: connecting
+| (+0x2a) or named by a queue entry; with d1 negative, if any service is.
+func 6cb0 lat_service_rating
+note 6cb0
+| Computes a local service's rating: saves the registers around
+| lat_service_rating_body.
+func 6cbc lat_service_rating_body
+note 6cbc
+| Argument: (4,a5) the service entry.  With a dynamic rating (bit 1 of
+| +0x2b): 105 + 150 * (ports free) / (ports offering), counting the ports
+| of the bitmap at +0x2c; if none is free and queueing is allowed (bit 2),
+| 90 * (queue room) / queue_limit; else 0.  Stores it in the local node's
+| rating array at the service's index and marks the ratings changed.
+eol 6d42 105 + 150 * free / ports
+eol 6d6e 90 * room / limit
+eol 6d92 bugcheck 0x232: node not found
+func 6ddc lat_node_set_ratings
+note 6ddc
+| Takes the incarnation and change flags of the message, sets the node
+| reachable (state 1, or 3 if not accepting connections) and copies the
+| service ratings of the message to the node's rating array (inline at
+| +0x5e or the array it points to).
+func 6e2e port_groups_update
+note 6e2e
+| Recomputes port_groups: saves the registers around
+| port_groups_update_body.
+func 6e3a port_groups_update_body
+note 6e3a
+| ORs together the authorized groups (+0x9a, counted) of the 8 ports into
+| the 32 bytes at 0x8b3.
+func 6e72 lat_node_unlink_services
+note 6e72
+| Removes the node a2 from every service: saves the registers around
+| lat_node_unlink_services_body.
+func 6e7e lat_node_unlink_services_body
+note 6e7e
+| Clears the node from each service entry (and its node blocks), freeing
+| identifications, empty node blocks and service entries no node offers;
+| then recounts the available services.
+func 6f4c lat_delete_node
+note 6f4c
+| Deletes the remote node a2: unlinks it from the services, frees its
+| description, rating array and counters block, removes it from
+| lat_node_list and frees it (to the permanent pool if bit 7 of +0x1a).
+func 6fc8 lat_count_services
+note 6fc8
+| Counts the services offered by at least one reachable (state 1) or
+| local (6) node into services_available, with its peak.
+func 7040 lat_service_insert
+note 7040
+| Inserts the service entry a1 into lat_service_list in name order.
+func 7064 lat_list_remove
+note 7064
+| Removes the element a2 from the list a3 (list_remove).
+
+# ----------------------------------------- LAT queued access requests
+func 7084 lat_build_status
+note 7084
+| Builds a LAT Status message: saves the registers around
+| lat_build_status_body.
+func 7090 lat_build_status_body
+note 7090
+| Argument: (4,a5) the destination Ethernet address.  Allocates a frame
+| (lat_alloc_frame) and writes the Ethernet header, message type 0x34,
+| versions 5, 5, 5, ECO 1, the frame size, a status timer of 60 and the
+| server name.  Returns a0 = the transmit block, the carry set if no
+| memory.
+eol 70be LAT message type: Status
+label 7100 lat_reject_request
+note 7100
+| Answers a request message (a3) with a Status message carrying the
+| error reason d1 (bit 7 set): one entry with the request id (+0x16) and
+| entry id (+0x18) of the message.  Then transmits it.
+func 7172 lat_status_entry
+note 7172
+| Saves the registers around lat_status_entry_body.
+func 717e lat_status_entry_body
+note 717e
+| Builds a status entry for the queue entry with id d0: its length, the
+| request id, entry id, queue positions (+0x15, +0x14) and the names of
+| the requesting port and service.  Returns d0 = the entry length, -2 if
+| there is no such entry, -1 if no memory.
+func 7222 copy_counted_a5_a4
+note 7222
+| Copies the counted string at a5 (count byte and text) to a4.
+func 722e lat_alloc_frame
+note 722e
+| Allocates a frame: saves d1 around lat_alloc_frame_body.
+func 723a lat_alloc_frame_body
+note 723a
+| Allocates a 0x78-byte transmit block and a data buffer of d1 bytes
+| plus the server name length + 1 from the dynamic pool.  The block gets
+| +0xe = 1, flags 0-3 of +8, +0x10 the length - 1 and +0x12 the buffer.
+| Returns a1 = the block, a0 = the buffer; the carry set if no memory.
+label 72a8 lat_rx_solicit_info
+note 72a8
+| Answers a Solicit Information message: saves the registers around
+| lat_rx_solicit_info_body.
+func 72b4 lat_rx_solicit_info_body
+note 72b4
+| Builds a Response Information message (type 0x3c) to the message a3:
+| either the one service it asks for, or (with no service name) all the
+| local services, each with its rating (lat_response_entry), and queues
+| it on deferred_tx_queue.  An unknown service is answered with an error
+| (bit 1 of the status) unless the request was multicast.
+eol 735e LAT message type: Response Information
+func 73fc lat_response_entry_size
+note 73fc
+| d1 = the length of a service entry in the Response message for the
+| service a4.
+func 740e lat_response_entry
+note 740e
+| Writes the Response message entry for the service a4 at a0: status
+| flags (+0x2b bits 1, 2), the rating, the group codes and the service
+| name.  Bugcheck 0x232 if the local node is missing from the service.
+eol 747a bugcheck 0x232: node not found
+func 74b2 copy6
+note 74b2
+| Copies 6 bytes (an Ethernet address) from a2 to a0.
+func 74b4 copy_bytes
+note 74b4
+| Copies d1+1 bytes from a2 to a0.
+func 74bc lat_rx_directed
+note 74bc
+| The LAT messages that are not sent on circuits or multicast: d0 is the
+| type, a3 the frame.  Command (0x30) goes to lat_rx_command, Status
+| (0x34) to 0x84e6, Response Information (0x3c) to 0x8740, Solicit
+| Information to lat_rx_solicit_info.  Except for Status, the destination
+| node name must be ours; the message's versions must include 5.
+label 752a lat_rx_command
+note 752a
+| A LAT Command message: saves a4 around lat_rx_command_body.
+func 7536 lat_rx_command_body
+note 7536
+| Dispatches on the command type (+0x1a): 1 solicit non-queued access,
+| 2 solicit queued access, 3 cancel an entry, 4 status of an entry, 5
+| status of the queue (not supported, error 0x10), 6 status of several
+| entries.  Other types are rejected with reason 0x13.
+label 755c lat_command_table
+eol 755a unreachable
+label 7574 lat_cmd_solicit
+note 7574
+| Command 1: solicit non-queued access.  If the service and a port are
+| available (lat_parse_command 0xa796), starts the connection to the
+| requesting node (0x8960) and counts it; else rejects the request with
+| the reason, counting lat_solicits_rejected.
+label 7602 lat_cmd_solicit_queued
+note 7602
+| Command 2: solicit queued access: as command 1, but when no port is free
+| (reason 6) the request is queued (lat_queue_add) and answered with its
+| status (lat_send_entry_status).
+label 767c lat_cmd_cancel
+note 767c
+| Command 3: cancel the queue entry (+0x16) of the node named in the
+| message (lat_queue_cancel).
+label 76c4 lat_cmd_entry_status
+note 76c4
+| Command 4: answers with the status of the entry +0x18.
+label 76de lat_cmd_queue_status
+eol 76de command 5: reason 0x10, not supported
+label 76e6 lat_cmd_multi_status
+note 76e6
+| Command 6: finds the node by the source address and sends the status of
+| all its entries (lat_send_queue_status).
+label 7746 lat_reject
+eol 7746 error reason
+label 774e lat_send_entry_status
+note 774e
+| Sends a Status message to the source of the message a3 with the entry
+| d0 and reason d1 (bit 7 = error): saves d2 and a6 around
+| lat_send_entry_status_body.
+func 775a lat_send_entry_status_body
+note 775a
+| Destination: the source address of a3.  Builds the Status message
+| (lat_call_7084) and its entry (lat_status_entry) and transmits it.
+| Returns d0 = -1 if no memory.
+func 775e lat_send_entry_status_to
+note 775e
+| As lat_send_entry_status_body, with the destination address at a1.
+label 77da lat_queue_add
+note 77da
+| Queues a request: saves the registers around lat_queue_add_body.
+func 77e6 lat_queue_add_body
+note 77e6
+| Arguments: (4,a5) the request block of the port side (+0x4e port,
+| +0x6b service name), (8,a5) the message.  Refuses with d1 = 0x8d (no
+| queue), 0x85 (queue full or no memory) or 0x91 (bit 7: an error); a repeated request
+| (same request id and node) returns its entry (d1 = 2).  Otherwise makes
+| a queue entry (0x26 bytes: +0x10 request id, +0x12 entry id, +0x16
+| request block, +0x1a node, +0x1e service), a request block on
+| lat_request_list, and for status-reporting requests a per-node status
+| timer block on queue_status_list (60 seconds); appends the entry to
+| queue_list and renumbers the queue.  Returns d0 = the entry id.
+func 7a40 lat_queue_service
+note 7a40
+| Gives free ports to queued requests (from the idle loop): saves the
+| registers around lat_queue_service_body.
+func 7a4c lat_queue_service_body
+note 7a4c
+| For each queue entry, finds a free port for its service
+| (lat_queue_find_port); if one of the ports just freed (bits of 0x8e9)
+| was found, starts the connection to the requesting node and removes
+| the entry, telling the node (Status message) when it fails.  Clears
+| 0x8e9 when the queue is empty.
+func 7c1a lat_queue_unlink_status
+note 7c1a
+| Removes the queue entry a1 from its node's status timer block, freeing
+| the block when it becomes empty.
+func 7c84 lat_queue_delete
+note 7c84
+| Removes the queue entry a1 from queue_list, frees it and renumbers the
+| queue.
+func 7cb8 lat_queue_cancel
+note 7cb8
+| Cancels a queue entry: saves the registers around
+| lat_queue_cancel_body.
+func 7cc4 lat_queue_cancel_body
+note 7cc4
+| Arguments: (4,a5) an entry id, or 0 and (8,a5) a request id with
+| (0xc,a5) the node name.  Tells the node (Status with reason 0x12 when
+| canceled locally), releases the request, removes the entry and its
+| request blocks.  Returns d1 = 0, or 0xc if there is no such entry.
+func 7d16 lat_queue_remove_entry
+note 7d16
+| Sends the entry's status (reason d1) to its node and removes the entry
+| a1 and the request blocks that name it.
+func 7d72 lat_queue_find
+note 7d72
+| Finds the queue entry whose word at offset d2 (0x10 request id, 0x12
+| entry id) equals d0.  Returns a1, d1 = 0, or d1 = 0xc if none.
+func 7d78 lat_queue_find_next
+note 7d78
+| As lat_queue_find, continuing after the entry a1.
+func 7d8a lat_queue_renumber
+note 7d8a
+| Recomputes the queue positions: saves the registers around
+| lat_queue_renumber_body.
+func 7d96 lat_queue_renumber_body
+note 7d96
+| Sets +0x14 (position in the queue) and +0x15 (position among the
+| entries for the same service or port) of each queue entry.
+func 7e10 lat_send_queue_status
+note 7e10
+| Sends the status of a node's queue entries: saves the registers around
+| lat_send_queue_status_body.
+func 7e1c lat_send_queue_status_body
+note 7e1c
+| Argument: (4,a5) the node's status timer block (+0x10 node, +0x14 list
+| of its entries).  Builds Status messages to the node with up to 16
+| entries each and transmits them.
+func 7e6e lat_status_finish
+note 7e6e
+| Finishes the Status message a1 (entry count, length) and transmits it.
+func 7eb2 lat_queue_find_port
+note 7eb2
+| Finds a port for a queue entry: saves the registers around
+| lat_queue_find_port_body.
+func 7ebe lat_queue_find_port_body
+note 7ebe
+| Argument: (4,a5) the request block.  Returns d1 = 0 with the port in
+| +0x4e of the request block, or a reason: 8 initializing, 7 unknown
+| service, 9 no port free, 0x13.  The ports offering the service are tried
+| in turn starting after the last one used (+0x35 of the service entry).
+func 7fd6 lat_port_available
+note 7fd6
+| Returns d1 = 0 if the port a4 can take the request a2 (not reserved by
+| another queue entry, enabled for remote access, idle), and then names
+| the port's user "(Remote)"; else d1 = 6.
+
+entry 4f40
+entry 68e4
+entry 755a
+jtab 755c 6 l
+
+# ------------------------------------------------------------------
+# Action routines named only by the syntax and state tables of this
+# region; traced here so that they are not left as bytes.
+entry 137c4
+entry 142b6
+entry 14972
+entry 1497a
+entry 15292
+entry 1529e
+entry 16212
+entry 16d54
+entry 1ac8a
+entry 1ad2e
+entry 1ae06
+entry 1ae28
+entry 1ae44
+entry 1ae60
+entry 1b372
+entry 1b3b2
+entry 1ddb6
+entry 1ddba
+entry 1e160
+entry 1e4f8
+entry 1e522
+entry 1e532
+entry 905e
+entry a67e
+entry c74c
+entry c874
+entry d8fc
+entry dd26
+entry f766
+entry f76e
+entry f776
+entry f77e
+entry f850
+entry f898

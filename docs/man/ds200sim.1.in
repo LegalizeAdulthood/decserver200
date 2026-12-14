@@ -1,0 +1,545 @@
+.\" ds200sim.1 - the manual page of ds200sim, the DECserver 200 simulator
+.\"
+.\" Copyright (c) 2026 Large Scale Systems Museum
+.\" By Dave McGuire <mcguire@lssmuseum.org>
+.\"
+.\" Generated into ds200sim.1 by "make" from ds200sim.1.in, with the
+.\" version from src/version.h; do not edit ds200sim.1.
+.\"
+.TH DS200SIM 1 "2026" "ds200sim @VERSION@" "User Commands"
+.SH NAME
+ds200sim \- DECserver 200 simulator
+.SH SYNOPSIS
+.B ds200sim
+.RI [ options ]
+.SH DESCRIPTION
+.B ds200sim
+simulates the main board of a Digital Equipment Corporation DECserver 200
+Ethernet terminal server well enough to run its original firmware
+unmodified: the boot ROM (273E5/272E5, BL18) and, loaded over the simulated
+Ethernet with MOP, the system image PR0801ENG.SYS (V3.3A BL40), up to its
+.B Local>
+prompt.
+It also runs programs built with the project's SDK in place of the system
+image.
+.PP
+The eight serial ports can be connected to standard input and output, to
+TCP ports on 127.0.0.1, to pseudo-terminals the simulator creates, to
+simulated loopback connectors, or to serial devices on the host.
+The Ethernet can be left unconnected, connected to a built-in MOP load
+host, or, on Linux, connected to a TAP interface or to an Ethernet
+interface directly.
+.PP
+The default file names are relative to the top of the project tree; run
+the simulator from there, or give the file options with full paths.
+.PP
+Unless
+.B \-\-realtime
+is given, the simulator runs as fast as the host allows, typically 20 to 30
+times faster than a real unit; the firmware cannot tell, since all its
+timing comes from the simulated clocks.
+.SH OPTIONS
+Every option has a long name;
+.B \-v
+is the only short one.
+A value follows its option as the next argument or after
+.BR = .
+Numbers given to
+.B \-\-cycles
+and
+.B \-\-trace\-from
+are decimal (a leading
+.B 0
+changes nothing), or hexadecimal after
+.BR 0x .
+Other numbers are decimal, except those of
+.BR \-\-dump ,
+which are hexadecimal.
+.SS Hardware
+.TP
+.BI \-\-rom\-even " FILE"
+The even-byte boot ROM image, 16 KB (default
+.IR images/273E5.BIN ).
+.TP
+.BI \-\-rom\-odd " FILE"
+The odd-byte boot ROM image, 16 KB (default
+.IR images/272E5.BIN ).
+.TP
+.BI \-\-nvram " FILE"
+Keep the NVRAM (the 2816A EEPROM) in
+.IR FILE ,
+created if it does not exist; every write goes to the file at once.
+Without this option the NVRAM starts erased and is lost at exit.
+See
+.BR "THE NVRAM FILE" .
+.TP
+.BI \-\-ethernet " ADDRESS"
+The station address in the Ethernet address PROM, as
+.I AA\-BB\-CC\-DD\-EE\-FF
+or with colons (default 08\-00\-2B\-1D\-20\-01).
+A multicast address is refused.
+.TP
+.BI \-\-memory " KB"
+256, 384 (the default) or 512; 512 with
+.B \-\-router
+unless given.
+PR0801ENG.SYS runs only with 384.
+With 256, or as a router with 384, the boot ROM's self test 03 fails, as it
+would on such a board.
+.TP
+.B \-\-router
+Strap the board as a DECrouter 200.
+.TP
+.B \-\-dec423
+The DEC423 build: no modem control gate array.
+.TP
+.B \-\-mfg\-mode
+Manufacturing mode: the boot ROM's self tests repeat forever; every port not
+given with
+.B \-\-port
+gets a loopback connector, and there is no console.
+.TP
+.B \-\-reset\-switch
+Hold the reset switch during the first simulated second; the boot ROM
+restores the NVRAM's factory defaults.
+The simulator does this by itself when the NVRAM is erased.
+.TP
+.B \-\-no\-heartbeat
+The transceiver gives no heartbeat (SQE) after a transmission.
+.TP
+.B \-\-no\-modem\-signals
+Do not assert DSR and DCD on connected ports.
+Serial devices are not affected; their own signals are used.
+.TP
+.BI \-\-fault " NAME"
+Inject a fault (repeatable):
+.B prom\-checksum
+(a bad address PROM checksum),
+.B rom\-crc
+(a flipped ROM bit),
+.B no\-transceiver
+(nothing comes back through the transceiver),
+.B no\-heartbeat
+(no SQE),
+.B tick\-timer
+(the DUART1 timer never counts) or
+.B nvram\-checksum
+(a corrupted server parameter byte, in memory only).
+.SS Connections
+.TP
+.BI \-\-network " KIND"
+What the Ethernet is connected to:
+.B none
+(the default),
+.B mop
+(the built-in MOP load host),
+.BI tap: NAME
+(an existing Linux TAP interface) or
+.BI eth: NAME
+(an Ethernet interface itself, raw; needs root).
+See
+.BR NETWORKS .
+.TP
+.BI \-\-network\-noise " N"
+Add
+.I N
+frames a second (0 to 10000) of other stations' traffic (broadcasts, LAT
+and MOP multicasts, unicasts to other stations), as on a busy LAN.
+.TP
+.BI \-\-load " FILE"
+The file the built-in MOP load host serves, under whatever name the unit
+asks for (default
+.IR images/PR0801ENG.SYS ).
+It is read when the simulator starts.
+.TP
+.BI \-\-console " BACKEND"
+Connect the console port to
+.I BACKEND
+(default
+.BR stdio ;
+.B none
+for no console).
+The console port is the one the NVRAM names, read at start-up; port 1 when
+the NVRAM is erased.
+.TP
+.BI \-\-port " N" = BACKEND
+Connect port
+.I N
+(1 to 8) to
+.IR BACKEND ;
+for the console port, this overrides
+.BR \-\-console .
+See
+.BR "LINE BACKENDS" .
+.SS Running
+.TP
+.B \-\-realtime
+Keep simulated time to the wall clock.
+Use it for interactive sessions, with a real network, and with the
+.B serial:
+backend.
+.TP
+.BI \-\-cycles " N"
+Stop after
+.I N
+CPU cycles (10 MHz: 10000000 cycles are one simulated second).
+.TP
+.BI \-\-seconds " S"
+Stop after
+.I S
+simulated seconds (a decimal number, possibly with a fraction).
+.B \-\-cycles
+and
+.B \-\-seconds
+set the same limit; the last one given counts.
+.TP
+.B \-\-keep\-running
+Do not stop when the boot ROM halts in a failure loop.
+.TP
+.B \-\-leds
+Report the front panel LEDs (power, DIAG, SOFT, network) on standard error
+when they change, at most 20 times a simulated second.
+.TP
+.BI \-\-trace " FILE"
+Write an instruction trace to
+.IR FILE :
+the cycle count, the address and the disassembled instruction, one line
+each.
+Traces grow by some 25 MB a simulated second.
+.TP
+.BI \-\-trace\-from " N"
+Start the trace at cycle
+.IR N .
+.TP
+.BI \-\-log " FILE"
+Copy the simulator's messages, including those
+.B \-v
+would add, to
+.I FILE
+(replaced at each start), without the
+.B ds200sim:
+prefix.
+.TP
+.BI \-\-dump " ADDR" : LENGTH
+When the simulator stops, print
+.I LENGTH
+bytes of memory from
+.I ADDR
+(both hexadecimal) on standard output, 16 bytes a line as 32-bit words.
+.TP
+.BR \-v ", " \-\-verbose
+More messages: the console port, the LANCE initializations, the MOP load,
+watchdog resets, parity errors, and at exit the simulated time, the NVRAM
+error log, the self-test results and the LEDs.
+.TP
+.BI \-\-config " FILE"
+Read options from
+.IR FILE .
+See
+.BR "CONFIGURATION FILE" .
+.TP
+.B \-\-help
+Show the options and exit.
+.TP
+.B \-\-version
+Show
+.B ds200sim
+and the version, and exit.
+.SH LINE BACKENDS
+.TP
+.B stdio
+Standard input and output (one port only).
+When standard input is a terminal it is put in raw mode, and restored at
+exit.
+With pipes, input is held until the port's receiver is enabled, and the end
+of input is ignored.
+.TP
+.BI tcp: PORT
+A listener on 127.0.0.1:\c
+.IR PORT ;
+raw bytes, no Telnet protocol, one client at a time.
+.TP
+.B pty
+A new pseudo-terminal; the simulator prints its name.
+.TP
+.BI serial: DEVICE\c
+.RB [ ,local ]
+A serial device of the host, such as
+.IR /dev/ttyUSB0 ,
+opened exclusively, raw, without waiting for DCD and not as the
+controlling terminal, as soon as the simulator starts; make sure it names
+the port the terminal is on.
+Its settings are restored at exit.
+Its speed, character size, parity and stop bits follow what the firmware
+programs into the port's DUART channel (for example after
+.BR "SET PORT 3 SPEED 9600" ),
+so the attached terminal must match the port's settings.
+Each new setting is reported once it has held for a quarter of a simulated
+second; a speed the host does not support is rounded to the nearest
+standard rate, and the report says so.
+DTR follows the board's DTR (from the modem control gate array; always
+asserted on the DEC423 build), RTS follows the DUART's RTS output, and the
+device's CTS, DSR, DCD and RI are fed to the port.
+With
+.B ,local
+the device's modem inputs are ignored: CTS, DSR and DCD count as asserted
+and RI as not (for three-wire cables and terminals that do not drive
+them); the same holds when the device does not support modem control (as
+with pseudo-terminals and some adapters).
+Breaks pass both ways; a character received with a framing or parity error
+reaches the port with a framing error.
+Output is paced to the device: the simulated transmitter waits while the
+device's buffer is full, as it would for CTS.
+Use
+.BR \-\-realtime .
+If the device fails while the simulator runs (an adapter unplugged), the
+port counts as disconnected and the simulator keeps running.
+This backend has been tested only with a pseudo-terminal standing in for
+the device (logging in, speed changes, paced output); the modem signals and
+breaks have not been tested, and testing with real serial hardware is
+pending.
+.TP
+.B loopback
+A loopback connector: transmit data to receive data, RTS to CTS, DTR to DSR
+and DCD, DSRS to SMI and RI; the line is simulated bit by bit.
+.TP
+.B none
+Nothing connected.
+.PP
+A port on
+.BR stdio ,
+.B tcp:
+or
+.B pty
+counts as connected while standard input is open, a TCP client is
+connected, or the pseudo-terminal exists; it then sees CTS, and on the
+modem build DSR and DCD (unless
+.BR \%\-\-no\-modem\-signals ).
+These backends carry no breaks, and their characters reach the port at the
+port's own speed, so an autobauding port settles on its first trial speed.
+.SH THE CONSOLE
+On a
+.B stdio
+console, CTRL\-] is the escape character:
+.TP
+CTRL\-] \fBq\fR (or \fBQ\fR)
+Stop the simulator (exit status 0).
+.TP
+CTRL\-] CTRL\-]
+Send one CTRL\-] to the port.
+.TP
+CTRL\-] \fIother\fR
+Both characters are discarded.
+.PP
+In raw mode CTRL\-C and CTRL\-Z go to the port; they do not stop the
+simulator.
+.SH NETWORKS
+.TP
+.B none
+No network beyond the transceiver; the boot ROM's load requests go
+unanswered.
+The external loopback test still passes.
+.TP
+.B mop
+A MOP load host at AA\-00\-04\-00\-FE\-FD that answers REQUEST PROGRAM and
+sends the
+.B \-\-load
+file in MEMORY LOAD messages, ending with a PARAMETER LOAD WITH TRANSFER
+ADDRESS.
+It does not take dumps; there is no LAT host in the simulator.
+.TP
+.BI eth: NAME
+The Ethernet interface
+.I NAME
+itself: on Linux through a raw packet socket, which needs root or
+CAP_NET_RAW, and on MacOS X through a BPF device, which needs root (read
+and write access to
+.I /dev/bpf*
+suffices to send and receive, but not to join the multicast groups).
+The interface is promiscuous while the simulator runs, and joins the
+multicast groups a DECserver listens to (LAT, MOP and loopback), which a
+wireless interface needs.
+Frames that other programs on the host send out of the interface reach the
+unit too.
+Give the unit an Ethernet address of its own with
+.BR \-\-ethernet ,
+and use
+.BR \-\-realtime ,
+or its MOP timers expire before real hosts can answer.
+On a wireless interface, which sends frames only from its own address, give
+the unit that interface's own address, set up the load host for it, and
+stop the host's
+.BR latd (8)
+while the simulator runs; otherwise
+.B latd
+answers the unit's LAT frames and the hosts refuse its connections.
+With the interface's own address, the unit is given only the MOP, LAT,
+loopback and 802.3 frames sent to it; the host's own traffic, among which
+the boot ROM's loads fail, is left to the host.
+.TP
+.BI tap: NAME
+An existing Linux TAP interface, through
+.IR /dev/net/tun .
+The simulator does not create it.
+This backend has not yet been run against a real network.
+.SH CONFIGURATION FILE
+A
+.B \-\-config
+file holds the long options without their dashes, one per line, the value
+after spaces or
+.BR = ;
+.B #
+begins a comment.
+For example:
+.PP
+.RS
+.nf
+network mop
+nvram ds200.nvram
+realtime
+port 2=tcp:2302
+port 3=serial:/dev/ttyUSB0
+.fi
+.RE
+.PP
+The file is read before the command line options, wherever
+.B \-\-config
+appears; the command line options then override it, and repeatable options
+add to it.
+A bad line stops the simulator with its file name and line number, and
+exit status 1.
+.SH THE NVRAM FILE
+The file is 2048 bytes, NVRAM byte
+.I n
+at offset
+.IR n .
+A missing or all-0xff file is an erased part: the simulator sets its
+hardware revision bytes to revision A.A and holds the reset switch at
+power-up, and the boot ROM writes the factory defaults, which takes about
+20 simulated seconds.
+Delete the file to return the unit to its factory settings.
+.SH EXIT STATUS
+.TP
+.B 0
+Stopped: the time limit, CTRL\-] q, SIGINT or SIGTERM; also after
+.B \-\-help
+and
+.BR \-\-version .
+.TP
+.B 1
+A usage error: an unknown option, a bad value, a bad configuration file.
+.TP
+.B 2
+A set-up error: a file that cannot be read or created, a TCP port in use, a
+device or interface that cannot be opened.
+.TP
+.B 3
+The boot ROM halted in a failure loop after a self-test failure (unless
+.BR \-\-keep\-running );
+the NVRAM error log is reported.
+.SH EXAMPLES
+A unit on the built-in load host, its console on the terminal (press RETURN
+twice, give any user name, and the
+.B Local>
+prompt appears):
+.PP
+.RS
+.nf
+ds200sim \-\-network mop \-\-nvram ds200.nvram
+.fi
+.RE
+.PP
+Ports 2 and 3 on a TCP port and a pseudo-terminal, in real time:
+.PP
+.RS
+.nf
+ds200sim \-\-network mop \-\-nvram ds200.nvram \-\-realtime \e
+    \-\-port 2=tcp:2302 \-\-port 3=pty
+nc 127.0.0.1 2302
+.fi
+.RE
+.PP
+An SDK program instead of the system image:
+.PP
+.RS
+.nf
+ds200sim \-\-network mop \-\-load build/HELLO.SYS \-\-nvram ds200.nvram
+.fi
+.RE
+.PP
+The manufacturing self-test loop, with the LEDs:
+.PP
+.RS
+.nf
+ds200sim \-\-mfg\-mode \-\-nvram mfg.nvram \-\-leds \-\-seconds 300
+.fi
+.RE
+.PP
+A quick automated check of the self tests and the load:
+.PP
+.RS
+.nf
+ds200sim \-v \-\-network mop \-\-nvram ds200.nvram \-\-seconds 60 < /dev/null
+.fi
+.RE
+.PP
+On the real LAN, as root:
+.PP
+.RS
+.nf
+ds200sim \-\-network eth:eth0 \-\-realtime \e
+    \-\-ethernet 08\-00\-2B\-1D\-20\-42 \-\-nvram lan.nvram
+.fi
+.RE
+.SH NOTES
+Tested on Linux, and on MacOS X on Apple silicon.
+On a real LAN, on Linux, with
+.B eth:
+and
+.BR \-\-realtime ,
+the simulated unit was loaded by
+.BR mopd (8)
+and by an Itanium system running OpenVMS V8.4 (LANACP, over a wireless
+interface), and served LAT sessions to a PDP\-11 running RSX\-11M\-PLUS
+V4.6, a VAX running Ultrix\-32 V4.5 and the OpenVMS system.
+On MacOS X, with
+.B eth:
+on the Mac's Wi\-Fi interface, it was loaded by
+.BR mopd (8)
+and served a LAT session to the VAX; there,
+.B eth:
+has not yet been tried on a wired interface.
+.B tap:
+is Linux only.
+.SH FILES
+.TP
+.IR images/273E5.BIN ", " images/272E5.BIN ", " images/PR0801ENG.SYS
+The default firmware images, relative to the current directory, as in
+the project tree.
+.TP
+.I @IMAGEDIR@
+Where
+.B make install
+puts the firmware images, and the images of the example programs,
+.I HELLO.SYS
+and
+.IR NETMON.SYS .
+A default image that is not under
+.I images/
+in the current directory is read from here.
+.SH SEE ALSO
+.BR mopd (8),
+.BR latd (8),
+.BR tcpdump (8),
+.BR ip (8)
+.PP
+The ds200sim user manual,
+.IR docs/ds200sim\-manual.pdf ;
+the design report on the DECserver 200 and its firmware,
+.IR docs/decserver200\-manual.pdf .
+.SH AUTHOR
+Dave McGuire, Large Scale Systems Museum.
+The 68000 core is Musashi, by Karl Stenerud.
+.SH COPYRIGHT
+Copyright \(co 2026 Large Scale Systems Museum.
+Distributed under the BSD license.

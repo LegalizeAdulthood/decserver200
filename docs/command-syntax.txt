@@ -1,0 +1,1060 @@
+DECserver 200 command syntax, from the state tables of PR0801ENG.SYS
+(made by an in-house tool from the system image; see docs/system-image.md)
+
+The tables are a compiled form of the RSX-11 TPARS state tables.  Each
+command is shown as a tree: an indented line follows on from the line
+above it, and lines at the same indentation are alternatives, tried in
+the order shown.  Blanks between words are not shown.
+
+  KEY[WORD]   a keyword; the part outside the brackets is the shortest
+              abbreviation the parser accepts
+  <name>      a name: letters, digits, $ - _ . and 8-bit characters
+  <number>    a decimal number
+  <hex>       a hexadecimal number
+  <end>       the end of the command line
+  "           a quotation mark, which starts a quoted text argument
+  <...>       another literal character is shown as itself; a name in
+              angle brackets other than those above is a sub-grammar,
+              listed at the end
+  {...}       the action routines that the transition calls, named as in
+              the commented sources; a routine can still reject the
+              command (for example error_keyword, which reports an
+              unknown keyword)
+  .           the command is accepted (in a sub-grammar: the sub-grammar
+              is complete, and the command continues after it)
+  @1c24:      a label for a state that is reached from more than one place
+  -> @1c24    continues as at that label (which may be above, to repeat a
+              part of the command)
+
+Commands that share their states are shown together.  The undocumented
+commands CRASH and ODT are included.
+
+Commands
+========
+
+CL[EAR], P[URGE]
+    SER[VICES]  {parse_mark_save}
+        LOC[AL]
+            @1652:
+                <end>  {act_service_clear}  .
+            <end>  {act_service_clear}  .
+            <name>  {parse_mark_restore}  -> @1652
+        <name>  -> @1652
+
+CRASH
+    <end>  {cmd_crash}  .
+    <number>  @2722:
+        <end>  {cmd_crash}  .
+
+REM[OVE]
+    Q[UEUE]
+        ALL  @2af6:
+            <end>  {cmd_remove_queue}  .
+        NOD[ES]  @2af2:
+            <name>  -> @2af6
+        SER[VICES]  -> @2af2
+        EN[TRY]
+            ALL  -> @2af6
+            <number>  -> @2af6
+
+T[EST]
+    PO[RTS]  @30a0:
+        <number>  {parse_port_number}  @30bc:
+            @30c8:
+                <end>  {cmd_test_port}  .
+                COU[NT]
+                    NON[E]  {test_port_forever}  -> @30bc
+                    <number>  {test_port_set_count}  -> @30bc
+                W[IDTH] <number>  {test_port_set_width}  -> @30bc
+                LOO[PBACK]
+                    EX[TERNAL]  -> @30bc
+                    IN[TERNAL]  -> @30bc
+                    -> @30c8
+                    -> @30bc
+            <end>  {cmd_test_port}  .
+        -> @30c8
+        <end>  {cmd_test_port}  .
+    T[ERMINALS]  -> @30a0
+    SER[VICES] <name>  {test_svc_defaults, parse_service_name}
+        <end>  @31da:
+            {cmd_connect}  .
+        DES[TINATION]  {parse_node_default}  @3176:
+            <name>  {parse_dest_name}  @317e:
+                <end>  -> @31da
+                @3184:
+                    <end>  -> @31da
+                    W[IDTH] <number>  {test_svc_set_width}  -> @317e
+                    COU[NT]
+                        NON[E]  {test_svc_set_count}  -> @317e
+                        <number>  {test_svc_set_count}  -> @317e
+                    LOO[PBACK]
+                        IN[TERNAL]  @31ac:
+                            {test_svc_set_type}  -> @317e
+                        EX[TERNAL]  -> @31ac
+        NOD[ES] <name>  {parse_node_name}
+            DES[TINATION]  -> @3176
+            -> @3184
+        -> @3184
+    LOO[P]
+        CI[RCUIT]  @29d4:
+            <physical-address-keywords> <ethernet-address>
+                H[ELP]  @29fe:
+                    RE[CEIVE]  @2a1a:
+                        AS[SISTANT] <physical-address-keywords>  @2a36:
+                            <ethernet-address>  @2a3a:
+                                <end>  {cmd_test_loop}  .
+                        -> @2a36
+                    TR[ANSMIT]  -> @2a1a
+                    F[ULL]  -> @2a1a
+                <end>  {cmd_test_loop}  .
+                -> @29fe
+        -> @29d4
+    -> @30c8
+    <end>  {cmd_test_port}  .
+
+SE[T], DEF[INE]
+    {parse_mark_save}
+        SERVE[R]  {parse_mark_save}
+            PRI[VILEGED]
+                PAS[SWORD]  @1bde:
+                    "  {parse_mark_restore}  @226e:
+                        {parse_save_list, act_server_chars_begin}  @227e:
+                            CI[RCUIT]  @239a:
+                                TI[MER]  @23a8:
+                                    <number>  {13d6c}  @2500:
+                                        ,  @2516:
+                                            <end>  {act_apply_to_ports}  .
+                                            {parse_next_char}  -> @227e
+                                        -> @2516
+                                        <end>  {act_apply_to_ports}  .
+                                        ,  -> @2516
+                                -> @23a8
+                            K[EEPALIVE]  -> @239a
+                            INA[CTIVITY]  -> @239a
+                            MULTIC[AST]  -> @239a
+                            SER[VICES] G[ROUPS]  @2400:
+                                ALL  {parse_mark_save, act_service_groups}  @244a:
+                                    @2450:
+                                        EN[ABLED]  @246c:
+                                            {act_groups_end}  -> @2500
+                                        DI[SABLED]  -> @246c
+                                        {parse_mark_restore}  -> @246c
+                                <number>  @2436:
+                                    {act_service_groups, parse_mark_save}  @2416:
+                                        ,  @242a:
+                                            <number>  -> @2436
+                                            -> @2450
+                                        -  -> @242a
+                                        -> @2450
+                            G[ROUPS]  -> @2400
+                            I[DENTIFICATION] "  {parse_text_argument, act_server_name}  -> @2500
+                            CO[NSOLE]
+                                PO[RTS]  @23d0:
+                                    @23d2:
+                                        <number>  @23de:
+                                            {act_server_number}  -> @2500
+                                        NON[E]  -> @23de
+                                T[ERMINALS]  -> @23d0
+                                -> @23d2
+                            NU[MBER] <number>  {act_server_number}  -> @2500
+                            RET[RANSMIT]
+                                LIM[IT]  @249e:
+                                    <number>  {act_server_number}  -> @2500
+                                -> @249e
+                            NOD[ES]
+                                LIM[IT]  -> @23d2
+                                -> @23d2
+                            SO[FTWARE]  @24b8:
+                                <name>  {act_server_name}  -> @2500
+                            NA[ME]  -> @24b8
+                            PRI[VILEGED]  @23b0:
+                                PAS[SWORD]  @23b6:
+                                    "  {parse_text_argument, act_server_password}  -> @2500
+                            MA[INTENANCE]  -> @23b0
+                            PRO[MPT] "  {parse_text_argument, act_server_prompt}  -> @2500
+                            H[EARTBEAT]  @24f6:
+                                <enabled-or-disabled>  {act_server_enable}  -> @2500
+                            ODT  -> @24f6
+                            DU[MP]  -> @24f6
+                            LOCK  -> @24f6
+                            BRO[ADCAST]  -> @24f6
+                            AN[NOUNCEMENTS]  -> @24f6
+                            SES[SIONS] LIM[IT]
+                                NON[E]  @2392:
+                                    {act_server_number}  -> @2500
+                                <number>  -> @2392
+                            Q[UEUE]
+                                LIM[IT]  @24e2:
+                                    <number>  @24ee:
+                                        {act_server_queue_limit}  -> @2500
+                                    NON[E]  -> @24ee
+                                -> @24e2
+                            LOG[IN] PAS[SWORD]  -> @23b6
+                            PAS[SWORD] LIM[IT]  -> @23d0
+                    <end>  {act_server_pw_prompt}  .
+                {parse_mark_restore}  -> @226e
+            LOG[IN]  @1bb0:
+                PAS[SWORD]  -> @1bde
+                {parse_mark_restore}  -> @226e
+            MA[INTENANCE]  @1bf2:
+                PAS[SWORD]  -> @1bde
+                {parse_mark_restore}  -> @226e
+            {parse_mark_restore}  -> @226e
+        SEC[URITY]  {parse_mark_restore}  @1c24:
+            {parse_save_list, act_port_chars_begin}
+                PRI[VILEGED]
+                    O[VERRIDE]  @20c2:
+                        <end>  {act_set_privileged}  .
+                    <end>  {act_set_privileged}  .
+                NOP[RIVILEGED]  @20ce:
+                    <end>  {act_set_noprivileged}  .
+                @1c3e:
+                    INT[ERRUPTS]  @1e8c:
+                        @1e8e:
+                            <enabled-or-disabled>  {13e74}  @1e4c:
+                                ,  @1e62:
+                                    <end>  {act_apply_to_ports}  .
+                                    {parse_next_char}  -> @1c3e
+                                -> @1e62
+                                <end>  {act_apply_to_ports}  .
+                                ,  -> @1e62
+                    INP[UT]  @1dda:
+                        SP[EED]  @1de8:
+                            <number>  {act_port_speed}  -> @1e4c
+                        FL[OW]  {parse_mark_save}
+                            CON[TROL]  @1e42:
+                                <enabled-or-disabled>  {13b50}  -> @1e4c
+                            {parse_mark_restore}  -> @1e42
+                    INA[CTIVITY]
+                        LO[GOUT]  -> @1e8c
+                        -> @1e8e
+                    OU[TPUT]  -> @1dda
+                    FL[OW]  {parse_mark_save}
+                        CON[TROL]  @1da6:
+                            DS[R]  @1dd2:
+                                {13aec}  -> @1e4c
+                            CT[S]  -> @1dd2
+                            EN[ABLED]  -> @1dd2
+                            X[ON]  -> @1dd2
+                            DI[SABLED]  -> @1dd2
+                        -> @1da6
+                    DE[DICATED]  @1e98:
+                        SER[VICES]  @1ea6:
+                            {parse_mark_save}
+                                NON[E]
+                                    <name> <name>  {parse_mark_restore, parse_service_name}  @1ed0:
+                                        {parse_mark_save}  @1ed6:
+                                            NOD[ES]  {parse_mark_save}
+                                                NON[E]
+                                                    <name> <name>  {parse_mark_restore, parse_node_name}  -> @1ed0
+                                                    -> @1ed0
+                                                <name>  {parse_node_name}  -> @1ed0
+                                            DES[TINATION]  {parse_mark_save}
+                                                NON[E]
+                                                    <name> <name>  {parse_mark_restore, parse_name_ff3}  -> @1ed0
+                                                    -> @1ed0
+                                                <name>  {parse_name_ff3}  -> @1ed0
+                                            {parse_mark_restore, act_port_preferred}  -> @1e4c
+                                    -> @1ed0
+                                <name>  {parse_service_name}  -> @1ed0
+                        -> @1ea6
+                    ON[-DEMAND]
+                        LOA[DING]  @2264:
+                            <enabled-or-disabled>  {act_port_on_demand}  -> @1e4c
+                        -> @2264
+                    REM[OTE]
+                        MOD[IFICATION]  @224c:
+                            <enabled-or-disabled>  {act_port_remote_mod}  -> @1e4c
+                        -> @224c
+                    PRE[FERRED]  -> @1e98
+                    CH[ARACTER]
+                        SI[ZE] <number>  {13938}  -> @1e4c
+                        <number>  {13938}  -> @1e4c
+                    PAR[ITY]
+                        NON[E]  @1fa6:
+                            {act_port_parity}  -> @1e4c
+                        OD[D]  -> @1fa6
+                        EV[EN]  -> @1fa6
+                        MA[RK]  -> @1fa6
+                    LIM[ITED]
+                        V[IEW]  @21ca:
+                            <enabled-or-disabled>  {act_port_limited_view}  -> @1e4c
+                        -> @21ca
+                    DS[RLOGOUT]  @2012:
+                        @2014:
+                            <enabled-or-disabled>  {act_port_modem_signal}  -> @1e4c
+                    DT[RWAIT]  -> @2012
+                    RI[NG]  -> @2012
+                    SIG[NAL]
+                        C[HECK]  @2030:
+                            <enabled-or-disabled>  {act_port_modem_signal}  -> @1e4c
+                        -> @2030
+                    Q[UEUING] <enabled-or-disabled>  {act_port_queuing}  -> @1e4c
+                    DIA[LUP] <enabled-or-disabled>  {13982}  -> @1e4c
+                    MU[LTISESSIONS] <enabled-or-disabled>  {13ee4}  -> @1e4c
+                    TY[PE]
+                        AN[SI]  @1fcc:
+                            {act_port_type}  -> @1e4c
+                        SO[FTCOPY]  -> @1fcc
+                        HA[RDCOPY]  -> @1fcc
+                    LOS[S]
+                        NOT[IFICATION]  @1fe6:
+                            <enabled-or-disabled>  {13eb0}  -> @1e4c
+                        -> @1fe6
+                    SP[EED]  -> @1de8
+                    SES[SIONS] LIM[IT]
+                        <number>  @21e8:
+                            {act_port_session_limit}  -> @1e4c
+                        NON[E]  -> @21e8
+                    SEC[URITY]  @21ae:
+                        <enabled-or-disabled>  {act_port_security}  -> @1e4c
+                    V[ERIFICATION]  @1ff0:
+                        <enabled-or-disabled>  {13aa0}  -> @1e4c
+                    MO[DEM]
+                        CON[TROL]  @2008:
+                            <enabled-or-disabled>  {act_port_modem_control}  -> @1e4c
+                        -> @2008
+                    ME[SSAGE]
+                        COD[ES]  @2048:
+                            <enabled-or-disabled>  {13aa0}  -> @1e4c
+                        -> @2048
+                    LOC[AL]  @2052:
+                        SW[ITCH]  @2060:
+                            NON[E]  @2070:
+                                {13a3a}  -> @1e4c
+                            -> @2070
+                        -> @2060
+                    F[ORWARDS]  -> @2052
+                    BRE[AK]
+                        REM[OTE]  @2092:
+                            {13904}  -> @1e4c
+                        DI[SABLED]  -> @2092
+                        LOC[AL]  -> @2092
+                    BRO[ADCAST]  -> @1ff0
+                    BA[CKWARDS]  -> @2052
+                    PAS[SWORD] <enabled-or-disabled>  {13fec}  -> @1e4c
+                    NA[ME] <name>  {act_port_name}  -> @1e4c
+                    U[SERNAME]
+                        "  {parse_text_argument}  @20f2:
+                            {act_port_name}  -> @1e4c
+                        <name>  -> @20f2
+                    AUTOB[AUD]  @1e76:
+                        <enabled-or-disabled>  {13884}  -> @1e4c
+                    AUTOC[ONNECT]  -> @1e76
+                    AUTOP[ROMPT]  -> @1e76
+                    AUTH[ORIZED]
+                        G[ROUPS]  @210e:
+                            @2110:
+                                ALL  {parse_mark_save, 13bbc}  @2158:
+                                    EN[ABLED]  @219a:
+                                        {act_groups_end}  -> @1e4c
+                                    DI[SABLED]  -> @219a
+                                    {parse_mark_restore}  -> @219a
+                                <number>  @2144:
+                                    {13bbc, parse_mark_save}  @2124:
+                                        ,  @2138:
+                                            <number>  -> @2144
+                                            @217e:
+                                                EN[ABLED]  -> @219a
+                                                DI[SABLED]  -> @219a
+                                                {parse_mark_restore}  -> @219a
+                                        -  -> @2138
+                                        -> @217e
+                        -> @2110
+                    ALT[ERNATE]
+                        SP[EED]  @1e08:
+                            <number>  {act_port_speed}  -> @1e4c
+                            NON[E]  {act_port_speed}  -> @1e4c
+                        -> @1e08
+                    G[ROUPS]  -> @210e
+                    AC[CESS]
+                        LOC[AL]  @2218:
+                            {137c4}  -> @1e4c
+                        DY[NAMIC]  -> @2218
+                        NON[E]  -> @2218
+                        REM[OTE]  -> @2218
+        SER[VICES] <name>  {act_service_begin, parse_mark_save}
+            PAS[SWORD]  @19a0:
+                <end>  {act_service_pw_prompt}  .
+                {parse_mark_restore}  @19b2:
+                    <end>  {act_service_apply}  .
+                    T[ERMINALS]  @1a12:
+                        ALL  {parse_mark_save}  @1a78:
+                            @1a7e:
+                                EN[ABLED]  @1a9e:
+                                    {act_service_ports}  -> @19b2
+                                DI[SABLED]  -> @1a9e
+                                {parse_mark_restore}  -> @1a9e
+                        <number>  @1a6a:
+                            {act_service_port_number, parse_mark_save}  @1a4a:
+                                ,  @1a5e:
+                                    <number>  -> @1a6a
+                                    -> @1a7e
+                                -  -> @1a5e
+                                -> @1a7e
+                        <name>  {act_service_bad_word}  .
+                        {act_service_syntax}  .
+                    C[ONNECTIONS]
+                        EN[ABLED]  @1ade:
+                            {act_service_connections}  -> @19b2
+                        DI[SABLED]  -> @1ade
+                        <name>  {act_service_bad_word}  .
+                        {act_service_syntax}  .
+                    I[DENTIFICATION]
+                        "  {parse_text_argument, act_service_ident}  -> @19b2
+                        <name>  {act_service_bad_word}  .
+                        {act_service_syntax}  .
+                    Q[UEUE]
+                        EN[ABLED]  @1b52:
+                            {act_service_queue}  -> @19b2
+                        DI[SABLED]  -> @1b52
+                        <name>  {act_service_bad_word}  .
+                        {act_service_syntax}  .
+                    PO[RTS]  -> @1a12
+                    PAS[SWORD]
+                        "  {parse_text_argument, act_service_password}  -> @19b2
+                        <name>  {act_service_bad_word}  .
+                        {act_service_syntax}  .
+                    <name>  {act_service_bad_word}  .
+                    {act_service_syntax}  .
+            {parse_mark_restore}  -> @19b2
+            -> @19b2
+        SES[SIONS]
+            LIM[IT]  {parse_mark_restore}  -> @1c24
+            PAST[HRU]  @254e:
+                <end>  {139be}  .
+            PAS[SALL]  -> @254e
+            I[NTERACTIVE]  -> @254e
+        SO[FTWARE]  {parse_mark_restore}  -> @226e
+        SP[EED]  {parse_mark_restore}  -> @1c24
+        INT[ERRUPTS]  {parse_mark_restore}  -> @1c24
+        INP[UT]  {parse_mark_restore}  -> @1c24
+        INA[CTIVITY]  {parse_mark_restore}  -> @1c24
+        I[DENTIFICATION]  {parse_mark_restore}  -> @226e
+        ODT  {parse_mark_restore}  -> @226e
+        ON[-DEMAND]  {parse_mark_restore}  -> @1c24
+        OU[TPUT]  {parse_mark_restore}  -> @1c24
+        FL[OW]  {parse_mark_restore}  -> @1c24
+        DE[DICATED]  {parse_mark_restore}  -> @1c24
+        PRE[FERRED]  {parse_mark_restore}  -> @1c24
+        CH[ARACTER]  {parse_mark_restore}  -> @1c24
+        PAR[ITY]  {parse_mark_restore}  -> @1c24
+        LIM[ITED]  {parse_mark_restore}  -> @1c24
+        RI[NG]  {parse_mark_restore}  -> @1c24
+        DS[RLOGOUT]  {parse_mark_restore}  -> @1c24
+        DT[RWAIT]  {parse_mark_restore}  -> @1c24
+        TY[PE]  {parse_mark_restore}  -> @1c24
+        BRO[ADCAST]  {parse_mark_restore}  -> @1c24
+        V[ERIFICATION]  {parse_mark_restore}  -> @1c24
+        MO[DEM]  {parse_mark_restore}  -> @1c24
+        ME[SSAGE]  {parse_mark_restore}  -> @1c24
+        AUTOB[AUD]  {parse_mark_restore}  -> @1c24
+        AUTOC[ONNECT]  {parse_mark_restore}  -> @1c24
+        AUTOP[ROMPT]  {parse_mark_restore}  -> @1c24
+        AUTH[ORIZED]  {parse_mark_restore}  -> @1c24
+        G[ROUPS]  {parse_mark_restore}  -> @1c24
+        AC[CESS]  {parse_mark_restore}  -> @1c24
+        ALT[ERNATE]  {parse_mark_restore}  -> @1c24
+        PAS[SWORD]  {parse_mark_restore}  -> @1c24
+        LOCK  {parse_mark_restore}  -> @226e
+        LOG[IN]  -> @1bb0
+        PAS[SWORD]  {parse_mark_restore}  -> @226e
+        MA[INTENANCE]  -> @1bf2
+        LOC[AL]  {parse_mark_restore}  -> @1c24
+        LOS[S]  {parse_mark_restore}  -> @1c24
+        PRI[VILEGED]
+            <end>  {parse_mark_restore}  -> @1c24
+            PAS[SWORD]  -> @1bde
+            {parse_mark_restore}  -> @1c24
+        HO[STS]
+            <end>  @1970:
+                <end>  {cmd_connect}  .
+            <name>  {parse_service_name}  -> @1970
+            <end>  -> @1970
+        NOP[RIVILEGED]  {parse_mark_restore}  -> @1c24
+        U[SERNAME]  {parse_mark_restore}  -> @1c24
+        F[ORWARDS]  {parse_mark_restore}  -> @1c24
+        BA[CKWARDS]  {parse_mark_restore}  -> @1c24
+        NA[ME]  {parse_mark_restore}  -> @1c24
+        BRE[AK]  {parse_mark_restore}  -> @1c24
+        MULTIC[AST]  {parse_mark_restore}  -> @226e
+        MU[LTISESSIONS]  {parse_mark_restore}  -> @1c24
+        Q[UEUING]  {parse_mark_restore}  -> @1c24
+        DIA[LUP]  {parse_mark_restore}  -> @1c24
+        AN[NOUNCEMENTS]  {parse_mark_restore}  -> @226e
+        PRO[MPT]  {parse_mark_restore}  -> @226e
+        SIG[NAL]  {parse_mark_restore}  -> @1c24
+        REM[OTE]  {parse_mark_restore}  -> @1c24
+        CI[RCUIT]  {parse_mark_restore}  -> @226e
+        K[EEPALIVE]  {parse_mark_restore}  -> @226e
+        CO[NSOLE]  {parse_mark_restore}  -> @226e
+        DU[MP]  {parse_mark_restore}  -> @226e
+        H[EARTBEAT]  {parse_mark_restore}  -> @226e
+        NU[MBER]  {parse_mark_restore}  -> @226e
+        RET[RANSMIT]  {parse_mark_restore}  -> @226e
+        NOD[ES]  {parse_mark_restore}  -> @226e
+        Q[UEUE]  {parse_mark_restore}  -> @226e
+        T[ERMINALS]  @190c:
+            {parse_mark_save}
+                <number>  {parse_mark_restore}  @1936:
+                    <port-list>  {parse_port_list_end}  @194a:
+                        {parse_mark_save, parse_mark_restore}  -> @1c24
+                ALL  {parse_port_self}  -> @194a
+                {parse_mark_restore}  -> @1c24
+        PO[RTS]  -> @190c
+
+C[ONNECT]
+    <end>  @26d6:
+        {cmd_connect}  .
+    {parse_mark_save}
+        T[ERMINALS]  @26de:
+            <number>  {parse_port_number}
+                <end>  -> @26d6
+                @2704:
+                    {parse_mark_save}  @263e:
+                        HO[STS]
+                            {parse_mark_save}  @265e:
+                                SER[VICES]
+                                    @267a:
+                                        <end>  -> @26d6
+                                        <name>  {parse_service_name}
+                                            <end>  -> @26d6
+                                            DES[TINATION]  {parse_node_default}  @26c2:
+                                                <name>  {parse_dest_name}  @26ca:
+                                                    <end>  {cmd_connect}  .
+                                            NOD[ES] <name>  {parse_node_name}
+                                                <end>  -> @26d6
+                                                DES[TINATION]  -> @26c2
+                                    <end>  -> @26d6
+                                    {parse_mark_restore}  -> @267a
+                                -> @267a
+                            <end>  -> @26d6
+                            {parse_mark_restore}  -> @265e
+                        -> @265e
+            -> @2704
+            {parse_mark_restore}  -> @267a
+        PO[RTS]  -> @26de
+        -> @263e
+
+DI[SCONNECT]
+    <end>  {cmd_disconnect}  .
+    PO[RTS]  @275c:
+        <number>  {parse_port_number}
+            <end>  {cmd_disconnect}  .
+            ALL  @27a2:
+                <end>  {cmd_disconnect}  .
+            SES[SIONS]  @2788:
+                <end>  {cmd_disconnect}  .
+                ALL  -> @27a2
+                <number>  -> @27a2
+    T[ERMINALS]  -> @275c
+    SES[SIONS]  -> @2788
+    ALL  -> @27a2
+
+S[HOW]
+    {parse_mark_save}
+        T[ERMINALS]  @2ca2:
+            <end>  @2db2:
+                @2b8e:
+                    {act_show}  .
+            {parse_mark_save}
+                <end>  -> @2db2
+                <number>  {parse_mark_restore}  @2ce6:
+                    <port-list>  {parse_port_self_nocheck}
+                        <end>  -> @2db2
+                        @2d64:
+                            <end>  -> @2db2
+                            @2d70:
+                                ST[ATUS]  @2dac:
+                                    <end>  -> @2db2
+                                BR[IEF]  -> @2dac
+                                F[ULL]  -> @2dac
+                                CH[ARACTERISTICS]  -> @2dac
+                                CO[UNTERS]  -> @2dac
+                                SU[MMARY]  -> @2dac
+                ALL  {parse_port_self_nocheck}
+                    <end>  -> @2db2
+                    -> @2d70
+                AC[CESS]  {parse_port_self_nocheck}  @2d10:
+                    LOC[AL]  @2d42:
+                        <end>  -> @2db2
+                        -> @2d70
+                    DY[NAMIC]  -> @2d42
+                    NON[E]  -> @2d42
+                    REM[OTE]  -> @2d42
+                -> @2d64
+        HO[STS]
+            <end>  -> @2b8e
+            {parse_mark_save}
+                SER[VICES]
+                    <end>  -> @2b8e
+                    {parse_mark_save}  @2eea:
+                        ALL  @2fae:
+                            <end>  -> @2b8e
+                            @2f78:
+                                BR[IEF]  @2fa6:
+                                    <end>  -> @2b8e
+                                CH[ARACTERISTICS]  -> @2fa6
+                                F[ULL]  -> @2fa6
+                                ST[ATUS]  -> @2fa6
+                                SU[MMARY]  -> @2fa6
+                                <end>  -> @2b8e
+                            {parse_mark_restore}  @2fc4:
+                                <name>  @2fca:
+                                    <end>  -> @2b8e
+                                    BR[IEF]  -> @2fa6
+                                    CH[ARACTERISTICS]  -> @2fa6
+                                    F[ULL]  -> @2fa6
+                                    ST[ATUS]  -> @2fa6
+                                    SU[MMARY]  -> @2fa6
+                        BR[IEF]  @2f68:
+                            <end>  -> @2b8e
+                            -> @2fa6
+                            {parse_mark_restore}  -> @2fc4
+                        CH[ARACTERISTICS]  @2f20:
+                            <end>  -> @2b8e
+                            -> @2fa6
+                            {parse_mark_restore}  -> @2fc4
+                        LOC[AL]
+                            <end>  -> @2b8e
+                            -> @2f78
+                            {parse_mark_restore}  -> @2fc4
+                        F[ULL]  -> @2f20
+                        ST[ATUS]
+                            <end>  -> @2b8e
+                            -> @2fa6
+                            {parse_mark_restore}  -> @2fc4
+                        SU[MMARY]  -> @2f68
+                        <name>  -> @2fca
+                        <end>  -> @2b8e
+                    {parse_mark_restore}  -> @2fc4
+                ALL  -> @2fae
+                <name>  -> @2fca
+                <end>  -> @2b8e
+        PO[RTS]  -> @2ca2
+        NOD[ES]
+            <end>  -> @2b8e
+            {parse_mark_save}
+                ST[ATUS]  @2c02:
+                    <end>  -> @2b8e
+                    @2c9a:
+                        <end>  -> @2b8e
+                    {parse_mark_restore}  @2c58:
+                        <name>  @2c5e:
+                            <end>  -> @2b8e
+                            BR[IEF]  -> @2c9a
+                            ST[ATUS]  -> @2c9a
+                            F[ULL]  -> @2c9a
+                            CO[UNTERS]  -> @2c9a
+                            SU[MMARY]  -> @2c9a
+                F[ULL]  -> @2c02
+                BR[IEF]  @2c1a:
+                    <end>  -> @2b8e
+                    -> @2c9a
+                    {parse_mark_restore}  -> @2c58
+                ALL
+                    <end>  -> @2b8e
+                    BR[IEF]  -> @2c9a
+                    F[ULL]  -> @2c9a
+                    ST[ATUS]  -> @2c9a
+                    CO[UNTERS]  -> @2c9a
+                    SU[MMARY]  -> @2c9a
+                    {parse_mark_restore}  -> @2c58
+                CO[UNTERS]
+                    <end>  -> @2b8e
+                    -> @2c9a
+                    {parse_mark_restore}  -> @2c58
+                SU[MMARY]  -> @2c1a
+                <name>  -> @2c5e
+                <end>  -> @2b8e
+        SES[SIONS]
+            <end>  @3062:
+                -> @2b8e
+            T[ERMINALS]  @3030:
+                <end>  -> @3062
+                <number>  {parse_mark_restore}  @304c:
+                    <port-list>  {parse_port_self_nocheck}  @305c:
+                        <end>  -> @3062
+                ALL  @3028:
+                    -> @305c
+            <end>  -> @3062
+            PO[RTS]  {parse_mark_save}  -> @3030
+            ALL  -> @3028
+        U[SERS]  @306a:
+            <end>  -> @2b8e
+        CO[UNTERS]  @2e88:
+            @2e90:
+                <end>  -> @2b8e
+        SERVE[R]
+            <end>  -> @2b8e
+            BR[IEF]  @2e80:
+                -> @2e90
+            F[ULL]  -> @2e80
+            SU[MMARY]  -> @2e80
+            CH[ARACTERISTICS]  -> @2e80
+            ST[ATUS]  -> @2e80
+            CO[UNTERS]  -> @2e88
+            <end>  -> @2e80
+        SER[VICES]
+            <end>  -> @2b8e
+            {parse_mark_save}  -> @2eea
+        Q[UEUE]
+            <end>  -> @2b8e
+            ALL  @2dfe:
+                <end>  -> @2b8e
+            NOD[ES]  @2df4:
+                <name>  -> @2dfe
+            PO[RTS] <number>  -> @2dfe
+            SER[VICES]  -> @2df4
+
+M[ONITOR]
+    <end>  @2b8e:
+        {act_show}  .
+    HO[STS]
+        <end>  -> @2b8e
+        {parse_mark_save}
+            SER[VICES]
+                <end>  -> @2b8e
+                {parse_mark_save}  @2eea:
+                    ALL  @2fae:
+                        <end>  -> @2b8e
+                        @2f78:
+                            BR[IEF]  @2fa6:
+                                <end>  -> @2b8e
+                            CH[ARACTERISTICS]  -> @2fa6
+                            F[ULL]  -> @2fa6
+                            ST[ATUS]  -> @2fa6
+                            SU[MMARY]  -> @2fa6
+                            <end>  -> @2b8e
+                        {parse_mark_restore}  @2fc4:
+                            <name>  @2fca:
+                                <end>  -> @2b8e
+                                BR[IEF]  -> @2fa6
+                                CH[ARACTERISTICS]  -> @2fa6
+                                F[ULL]  -> @2fa6
+                                ST[ATUS]  -> @2fa6
+                                SU[MMARY]  -> @2fa6
+                    BR[IEF]  @2f68:
+                        <end>  -> @2b8e
+                        -> @2fa6
+                        {parse_mark_restore}  -> @2fc4
+                    CH[ARACTERISTICS]  @2f20:
+                        <end>  -> @2b8e
+                        -> @2fa6
+                        {parse_mark_restore}  -> @2fc4
+                    LOC[AL]
+                        <end>  -> @2b8e
+                        -> @2f78
+                        {parse_mark_restore}  -> @2fc4
+                    F[ULL]  -> @2f20
+                    ST[ATUS]
+                        <end>  -> @2b8e
+                        -> @2fa6
+                        {parse_mark_restore}  -> @2fc4
+                    SU[MMARY]  -> @2f68
+                    <name>  -> @2fca
+                    <end>  -> @2b8e
+                {parse_mark_restore}  -> @2fc4
+            ALL  -> @2fae
+            <name>  -> @2fca
+            <end>  -> @2b8e
+    NOD[ES]
+        <end>  -> @2b8e
+        {parse_mark_save}
+            ST[ATUS]  @2c02:
+                <end>  -> @2b8e
+                @2c9a:
+                    <end>  -> @2b8e
+                {parse_mark_restore}  @2c58:
+                    <name>  @2c5e:
+                        <end>  -> @2b8e
+                        BR[IEF]  -> @2c9a
+                        ST[ATUS]  -> @2c9a
+                        F[ULL]  -> @2c9a
+                        CO[UNTERS]  -> @2c9a
+                        SU[MMARY]  -> @2c9a
+            F[ULL]  -> @2c02
+            BR[IEF]  @2c1a:
+                <end>  -> @2b8e
+                -> @2c9a
+                {parse_mark_restore}  -> @2c58
+            ALL
+                <end>  -> @2b8e
+                BR[IEF]  -> @2c9a
+                F[ULL]  -> @2c9a
+                ST[ATUS]  -> @2c9a
+                CO[UNTERS]  -> @2c9a
+                SU[MMARY]  -> @2c9a
+                {parse_mark_restore}  -> @2c58
+            CO[UNTERS]
+                <end>  -> @2b8e
+                -> @2c9a
+                {parse_mark_restore}  -> @2c58
+            SU[MMARY]  -> @2c1a
+            <name>  -> @2c5e
+            <end>  -> @2b8e
+    Q[UEUE]
+        <end>  -> @2b8e
+        ALL  @2dfe:
+            <end>  -> @2b8e
+        NOD[ES]  @2df4:
+            <name>  -> @2dfe
+        PO[RTS] <number>  -> @2dfe
+        SER[VICES]  -> @2df4
+    PO[RTS]  @2ca2:
+        <end>  @2db2:
+            -> @2b8e
+        {parse_mark_save}
+            <end>  -> @2db2
+            <number>  {parse_mark_restore}  @2ce6:
+                <port-list>  {parse_port_self_nocheck}
+                    <end>  -> @2db2
+                    @2d64:
+                        <end>  -> @2db2
+                        @2d70:
+                            ST[ATUS]  @2dac:
+                                <end>  -> @2db2
+                            BR[IEF]  -> @2dac
+                            F[ULL]  -> @2dac
+                            CH[ARACTERISTICS]  -> @2dac
+                            CO[UNTERS]  -> @2dac
+                            SU[MMARY]  -> @2dac
+            ALL  {parse_port_self_nocheck}
+                <end>  -> @2db2
+                -> @2d70
+            AC[CESS]  {parse_port_self_nocheck}  @2d10:
+                LOC[AL]  @2d42:
+                    <end>  -> @2db2
+                    -> @2d70
+                DY[NAMIC]  -> @2d42
+                NON[E]  -> @2d42
+                REM[OTE]  -> @2d42
+            -> @2d64
+    T[ERMINALS]  -> @2ca2
+    SERVE[R]
+        <end>  -> @2b8e
+        BR[IEF]  @2e80:
+            @2e90:
+                <end>  -> @2b8e
+        F[ULL]  -> @2e80
+        SU[MMARY]  -> @2e80
+        CH[ARACTERISTICS]  -> @2e80
+        ST[ATUS]  -> @2e80
+        CO[UNTERS]  -> @2e90
+        <end>  -> @2e80
+    SES[SIONS]
+        <end>  @3062:
+            -> @2b8e
+        T[ERMINALS]  @3030:
+            <end>  -> @3062
+            <number>  {parse_mark_restore}  @304c:
+                <port-list>  {parse_port_self_nocheck}  @305c:
+                    <end>  -> @3062
+            ALL  @3028:
+                -> @305c
+        <end>  -> @3062
+        PO[RTS]  {parse_mark_save}  -> @3030
+        ALL  -> @3028
+    U[SERS]  @306a:
+        <end>  -> @2b8e
+    SER[VICES]
+        <end>  -> @2b8e
+        {parse_mark_save}  -> @2eea
+    CO[UNTERS]  -> @2e90
+    <end>  -> @2b8e
+
+Z[ERO]
+    CO[UNTERS]  @31fc:
+        ALL  @321a:
+            <end>  {cmd_zero_all}  .
+        NOD[ES] <name>  @322a:
+            <end>  {cmd_zero_node}  .
+        PO[RTS]
+            <end>  {cmd_zero_ports}  .
+            <port-list>  {parse_port_self}  @324c:
+                <end>  {cmd_zero_ports}  .
+        <end>  {cmd_zero_server}  .
+    <end>  {cmd_zero_server}  .
+
+R[ESUME]
+    <end>  {cmd_resume}  .
+    SES[SIONS]  @2b24:
+        <number>  @2b2a:
+            <end>  {cmd_resume}  .
+    -> @2b24
+
+LOCK  @2946:
+    <end>  {cmd_lock}  .
+
+LOO[P]
+    CI[RCUIT]  @29d4:
+        <physical-address-keywords> <ethernet-address>
+            H[ELP]  @29fe:
+                RE[CEIVE]  @2a1a:
+                    AS[SISTANT] <physical-address-keywords>  @2a36:
+                        <ethernet-address>  @2a3a:
+                            <end>  {cmd_test_loop}  .
+                    -> @2a36
+                TR[ANSMIT]  -> @2a1a
+                F[ULL]  -> @2a1a
+            <end>  {cmd_test_loop}  .
+            -> @29fe
+    -> @29d4
+
+LO[GOUT]
+    <end>  {logout_port}  .
+    T[ERMINALS]  {parse_mark_save}  @297e:
+        <end>  {logout_port}  .
+        ALL  @29ac:
+            <end>  {cmd_logout}  .
+        <number>  {parse_mark_restore}  @29b8:
+            <port-list>  -> @29ac
+    PO[RTS]  {parse_mark_save}  -> @297e
+
+H[ELP]
+    {help_begin}  .
+    <end>  {help_begin}  .
+
+ODT  @2aac:
+    <end>  {cmd_odt}  .
+
+INI[TIALIZE]
+    <end>  {cmd_initialize}  .
+    SERVE[R]
+        <end>  {cmd_initialize}  .
+        @27d8:
+            <end>  {cmd_initialize}  .
+            A[BORT]  @286a:
+                <end>  {cmd_initialize}  .
+            CA[NCEL]  -> @286a
+            @27f6:
+                DIA[GNOSE]  {parse_mark_save}
+                    BR[IEF]  @282c:
+                        <end>  {cmd_initialize}  .
+                        -> @27f6
+                    F[ULL]
+                        -> @282c
+                        <end>  {cmd_initialize}  .
+                        <hex>  {parse_mark_restore, init_set_param_a}  -> @282c
+                    NOR[MAL]  -> @282c
+                DI[SABLED]  -> @282c
+                DE[LAY] <number>  {init_set_delay}  -> @282c
+                COU[NT] <number>  {init_set_param_b}  -> @282c
+                LOO[P]  -> @282c
+                <end>  {cmd_initialize}  .
+    -> @27d8
+
+BRO[ADCAST]
+    T[ERMINALS]  @25e6:
+        ALL  @25f6:
+            "  {parse_text_argument}  @2608:
+                <end>  {cmd_broadcast}  .
+            {parse_text_argument, cmd_broadcast}  .
+        <port-list>  -> @25f6
+    ALL  -> @25f6
+    PO[RTS]  -> @25e6
+
+F[ORWARDS]  @27ae:
+    <end>  {cmd_forwards}  .
+
+BA[CKWARDS]  @25c4:
+    <end>  {cmd_backwards}  .
+
+LI[ST]
+    {parse_mark_save}
+        SERVE[R]
+            <end>  @2e98:
+                @2b8e:
+                    {act_show}  .
+            CH[ARACTERISTICS]  @2e80:
+                @2e90:
+                    <end>  -> @2b8e
+            F[ULL]  -> @2e80
+            SU[MMARY]  -> @2e80
+            <end>  -> @2e98
+        SER[VICES]
+            <end>  @293e:
+                {list_services}  .
+            {parse_mark_save}
+                CH[ARACTERISTICS]
+                    <end>  -> @293e
+                    @2938:
+                        <end>  -> @293e
+                    {parse_mark_restore}  @292a:
+                        <name>  @2930:
+                            @291a:
+                                CH[ARACTERISTICS]  -> @2938
+                                F[ULL]  -> @2938
+                                <end>  -> @293e
+                            <end>  -> @293e
+                F[ULL]
+                    <end>  -> @293e
+                    -> @2938
+                    {parse_mark_restore}  -> @292a
+                LOC[AL]
+                    <end>  -> @293e
+                    -> @291a
+                    {parse_mark_restore}  -> @292a
+                <name>  -> @2930
+                <end>  -> @293e
+        T[ERMINALS]  @2ca2:
+            <end>  @2db2:
+                -> @2b8e
+            {parse_mark_save}
+                <end>  -> @2db2
+                <number>  {parse_mark_restore}  @2ce6:
+                    <port-list>  {parse_port_self_nocheck}
+                        <end>  -> @2db2
+                        @2d64:
+                            <end>  -> @2db2
+                            @2d70:
+                                ST[ATUS]  @2dac:
+                                    <end>  -> @2db2
+                                BR[IEF]  -> @2dac
+                                F[ULL]  -> @2dac
+                                CH[ARACTERISTICS]  -> @2dac
+                                CO[UNTERS]  -> @2dac
+                                SU[MMARY]  -> @2dac
+                ALL  {parse_port_self_nocheck}
+                    <end>  -> @2db2
+                    -> @2d70
+                AC[CESS]  {parse_port_self_nocheck}  @2d10:
+                    LOC[AL]  @2d42:
+                        <end>  -> @2db2
+                        -> @2d70
+                    DY[NAMIC]  -> @2d42
+                    NON[E]  -> @2d42
+                    REM[OTE]  -> @2d42
+                -> @2d64
+        PO[RTS]  -> @2ca2
+
+Sub-grammars
+============
+
+<physical-address-keywords>
+    PH[YSICAL]
+        @32a2:
+            AD[DRESS]
+                .
+                <name>  {error_keyword}  .
+            .
+        <name>  {error_keyword}  .
+    -> @32a2
+
+<ethernet-address>
+    <hex> - <hex> - <hex> - <hex> - <hex> - <hex>  {test_loop_addr_byte}  .
+
+<enabled-or-disabled>
+    EN[ABLED]  .
+    DI[SABLED]  .
+    <name>  {error_keyword}  .
+
+<port-list>
+    <number>  @25bc:
+        {parse_port_list_item, parse_mark_save}  @2594:
+            ,  @25ac:
+                <number>  -> @25bc
+                {parse_mark_restore}  .
+            -  -> @25ac
+            {parse_mark_restore}  .
+

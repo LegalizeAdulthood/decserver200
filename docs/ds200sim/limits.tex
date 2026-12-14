@@ -1,0 +1,30 @@
+% limits.tex - ds200sim manual: limits and what is not yet verified
+
+\chapter{Limits}
+\label{ch:limits}
+
+\begin{itemize}
+\item \textbf{Platforms.}  The simulator is built and used on Linux, and has been built and
+  tested on MacOS X on Apple silicon (Section~\ref{sec:platforms}).  The \code{tap:} backend is
+  Linux only.  The \code{eth:} backend on MacOS X, through a BPF device, has been tried only
+  through a wireless interface.
+\item \textbf{Not yet tested.}  The TAP backend has not been run against a real network.  The
+  serial device backend has been tested only with a pseudo-terminal standing in for the device;
+  its modem signals and breaks have not been tested at all.
+\item \textbf{Memory.}  PR0801ENG.SYS runs only with 384~KB, the default.  With 256~KB, or as
+  a router with 384~KB, the boot ROM's self test~03 fails, as it would on such a board.
+\item \textbf{The host backends.}  The \code{stdio}, \code{tcp:} and \code{pty} backends carry
+  no breaks and drive no modem signals other than CTS, DSR and DCD; their characters reach the
+  port at the port's own speed.
+\item \textbf{The load host.}  The built-in MOP load host serves one file and does not take
+  dumps.  There is no LAT host in the simulator; LAT needs a real network.
+\item \textbf{Timing.}  The 68000's instruction timings and the board's wait states are
+  modeled closely enough for every timing check in the firmware to pass with a comfortable
+  margin, but not to the exact clock in every case.
+\item \textbf{Not implemented.}  Snapshots of the simulated machine, a debugger, and a way to
+  press the reset switch while the simulator runs.
+\end{itemize}
+
+The design report, \code{docs/decserver200-design-report.pdf}, and \code{docs/simulator.md}
+describe what the simulator models of the hardware, and the inferences about the hardware that
+the firmware required.

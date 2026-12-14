@@ -1,0 +1,1671 @@
+#
+#  pr0801eng-3.ann - annotations for PR0801ENG.SYS, 0xc000-0x10000: LAT session handling, modem control, LANCE driver, port commands
+#
+# Copyright (c) 2026 Large Scale Systems Museum
+# By Dave McGuire <mcguire@lssmuseum.org>
+#
+
+# ----------------------------------------------------------------------
+# Hardware immediates used in this region.
+
+immlabel 100025
+immlabel 100065
+immlabel 100080
+immlabel 1000a5
+immlabel 1000a7
+immlabel 1000a9
+immlabel 1000ab
+
+# ----------------------------------------------------------------------
+# RAM variables.
+
+equ lat_circuit_list 000920 list head of LAT virtual circuit blocks
+equ lat_node_list 000928 list head of known LAT node blocks
+equ port_table 000950 8 longs: the port block of each port 1-8
+equ lat_circuit_table 000970 longs: circuit block by circuit index
+equ lat_slot_table 0009b0 longs: session block by local slot id
+equ queue_list 000ab8 list head of the connection queue entries
+equ lat_session_count 000b2c number of active LAT sessions
+equ lat_session_peak 000b2d highest value of lat_session_count
+equ modem_change_dsr 000c95 change bits of modem_dsr (5 bytes, as modem_dsr)
+equ modem_change_dcd 000c96 change bits of modem_dcd
+equ modem_change_cts 000c97 change bits of modem_cts
+equ modem_change_ri 000c98 change bits of modem_ri
+equ modem_change_smi 000c99 change bits of modem_smi
+equ modem_dsr 000c9a DSR now, bit n-1 = port n (MODEM_DSR)
+equ modem_dcd 000c9b DCD now (MODEM_DCD)
+equ modem_cts 000c9c CTS now (DUART IP0/IP1, inverted)
+equ modem_ri 000c9d RI now (MODEM_RI)
+equ modem_smi 000c9e SMI (speed mode indicate) now
+equ dtr_shadow 000c9f MODEM_DTR shadow: DTR, one bit per port
+equ dsrs_shadow 000ca0 MODEM_DSRS shadow: DSRS (data signaling rate select), per port
+equ rts_shadow 000ca1 DUART OP0/OP1 state: RTS, one bit per port
+equ modem_prev_dsr 000ca2 DSR as last processed (5 bytes, as modem_dsr)
+equ modem_prev_dcd 000ca3 DCD as last processed
+equ modem_prev_cts 000ca4 CTS as last processed
+equ modem_prev_ri 000ca5 RI as last processed
+equ modem_prev_smi 000ca6 SMI as last processed
+equ modem_change_work 000db2 5 bytes: change bits being processed
+equ enet_counter_words 000db8 long: size of the counter block in words-1
+equ enet_counters 000dbc Ethernet counter block (seconds since zeroed first)
+equ enet_tx_excess_coll 000dc0 counter: sends failed, excessive collisions
+equ enet_rx_bytes 000dc4 counter: bytes received
+equ enet_tx_carrier_loss 000dc8 counter: sends failed, carrier lost
+equ enet_tx_bytes 000dcc counter: bytes sent
+equ enet_babble 000dd0 counter: babble (CSR0 BABL)
+equ enet_rx_frames 000dd4 counter: frames received
+equ enet_coll_check 000dd8 counter: collision check failures (CERR)
+equ enet_tx_frames 000ddc counter: frames sent
+equ enet_tx_late_coll 000de0 counter: late collisions
+equ enet_rx_mcast_bytes 000de4 counter: multicast bytes received
+equ enet_tx_underflow 000de8 counter: transmit underflows
+equ enet_tx_mcast_bytes 000dec counter: multicast bytes sent
+equ enet_rx_crc 000df0 counter: receive CRC errors
+equ enet_rx_mcast_frames 000df4 counter: multicast frames received
+equ enet_rx_framing 000df8 counter: receive framing errors
+equ enet_tx_mcast_frames 000dfc counter: multicast frames sent
+equ enet_rx_overflow 000e00 counter: receive overflows
+equ enet_tx_deferred 000e04 counter: frames sent after deferring
+equ enet_missed 000e08 counter: missed frames (CSR0 MISS)
+equ enet_tx_one_coll 000e0c counter: frames sent after one collision
+equ enet_no_buffer 000e10 counter: system buffer unavailable
+equ enet_tx_multi_coll 000e14 counter: frames sent after several collisions
+equ enet_unknown_mcast 000e18 counter: unrecognized multicast destination
+equ enet_inits_high 000e1c LANCE initializations (high long)
+equ enet_inits 000e20 LANCE initializations (low long)
+equ enet_unknown_dest 000b72 counter: unrecognized frame destination
+equ lance_rx_ring 000e38 32 LANCE receive descriptors (8 bytes each)
+equ lance_tx_ring 000f38 8 LANCE transmit descriptors (8 bytes each)
+equ lance_rx_first 000f7a first receive descriptor
+equ lance_rx_next 000f7e next receive descriptor to examine
+equ lance_rx_refill 000f82 next receive descriptor to give a buffer
+equ lance_rx_last 000f86 last receive descriptor
+equ lance_tx_first 000f8a first transmit descriptor
+equ lance_tx_done 000f8e next transmit descriptor to complete
+equ lance_tx_next 000f92 next free transmit descriptor
+equ lance_tx_last 000f96 last transmit descriptor
+equ lance_csr0 000f9a last CSR0 value seen by the interrupt
+equ lance_tx_buffer 000f9c transmit copy buffer (+8 past its header)
+equ lance_tx_queue 000fa0 messages waiting for the transmitter
+equ lance_idon 000fa8 set to 0xff when the LANCE reports IDON
+equ lance_rx_lat 000faa receive buffers held for LAT
+equ lance_rx_other 000fab receive buffers held for other protocols
+equ lance_flags 000fac bit 0 set up, bit 1 transmitting, bit 2 ?
+equ lance_mode 000fad 1 when NVRAM selects a special mode?
+equ lance_tx_msg 000fae message being transmitted
+equ enet_address 000fb2 our station address (6 bytes)
+equ cmd_flags 000fbc command parser flags word (kept in d1)
+equ cmd_service_name 000fd0 counted name: SERVICE argument
+equ cmd_node_name 000fe2 counted name: NODE argument
+equ cmd_dest_name 000ff4 counted name: DESTINATION/PORT argument
+equ cmd_port 00100a port number being processed by a command
+equ cmd_number 00100e numeric argument of a command
+equ cmd_port_mask 001012 word: bit n-1 set for each port n in a list
+equ cmd_token 001014 counted string: last token (first 16 chars)
+equ cmd_string 001055 counted string: last name or text argument
+equ msg_args 0010da message argument block for message_print
+equ msg_arg1 0010de first argument in msg_args
+equ cmd_flags2 001116 command flags (bit 4: resources exhausted)
+equ cmd_error_flags 00111a bit 4: error already reported
+equ cmd_range_start 00116c first port of a port range "n-m"
+equ rom_param_block 05ff00 boot ROM parameter block (512 KB RAM)
+equ rom_param_nvram 05ff4e boot ROM parameter block +0x4e
+
+# ----------------------------------------------------------------------
+# LAT session and circuit handling, 0xc094-0xd15c.  In these routines
+# a6 is a virtual circuit block, a5 a session block, a4 the port block,
+# a3/a1 the port's terminal context (0xc0(a4), or 0xc(a5) for a port
+# with 0xce(a4) set), a2 the remote node block (8(a6)).
+
+func c094 lat_put_counted
+note c094
+| Copies the counted string at (a3) (length byte and text) to (a2)+,
+| and adds its length plus one to d1.  lat_put_counted_len is the same
+| with the length already in d0.  Returns d0 = 0.
+func c096 lat_put_counted_len
+
+func c0a4 lat_circuit_start_action
+note c0a4
+| Circuit state table action (table near 0x3e00): saves a0/a2/a4 and
+| calls lat_circuit_start_body.
+func c0b0 lat_circuit_start_body
+note c0b0
+| Takes the circuit parameters from the received start message (a3):
+| unless the circuit is ours (0x3e(a6) bit 6), copies the remote circuit
+| id (0x12(a3)) to 0x16(a6), 0x1a(a3) to 0x42(a6), and the remote's
+| maximum message size (little-endian word at 0x16(a3)), limited to
+| 1518 and less the 26 header bytes, to 0x3a(a6).  Then sets 0x3e(a6)
+| bit 4, fills in the circuit's transmit message (0x10(a6)) and its
+| descriptor (0xc(a6)+0x10), and for our own circuit calls sub_009776.
+eol c0d0 limit to 1518 bytes
+eol c0de less the 26-byte header
+eol c118 descriptor: length 22, then the pointer
+
+func c130 lat_session_start_action
+note c130
+| Session state table action (table near 0x3f70): saves registers and
+| calls lat_session_start_body.
+func c13c lat_session_start_body
+note c13c
+| Handles the start of a session (probably a received start slot, a1 =
+| the slot): cancels the port's timer 0x88, computes the credits
+| (lat_session_credits), writes the slot headers of the session's
+| buffers (0x2e(a5), or 0x11a(a4) for the port's own context), finds
+| parameter 4 among the start slot's parameters and copies it to
+| 0x62(a5), sets the session state 0x48(a5) to 1, resets the context's
+| flags, and when 0x32(a5) is set fills the buffers from 0xb7a/0xb7f
+| and starts a 30 s timer (sub_009a78).  Finally calls lat_notify_c386
+| and lat_notify_port_session.
+eol c14c timer 0x88
+eol c158 cancel the port's timer 0x88
+eol c1aa slot header: destination slot id
+eol c1b0 source slot id
+eol c1b6 byte count 0
+eol c1ba slot type 0
+eol c1cc skip two counted fields of the slot
+eol c1e4 parameter code 4?
+eol c1fe session state 1
+eol c306 30 s (ticks of 10 ms)
+eol c328 start timer 0x30, 30 s, sub_009a78
+eol c35a 0x106d2: port input routine?
+
+func c364 lat_session_credits
+note c364
+| Computes credit/window values from the byte 6(a1) (probably the
+| number of credits or the slot size offered by the remote, limited to
+| 250): 0x30(a6) = 64 if it is 128 or more, else half of it; 0x31(a6) =
+| value - 1; 0x50(a5) and 0x17a(a4) = value - 0x30(a6).
+
+func c3a2 port_select_session
+note c3a2
+| Makes a session the port's current session.  Arguments: 4(a5) = port
+| block, 8(a5) = session number (1-8).  Saves registers and calls
+| port_select_session_body.
+func c3ae port_select_session_body
+note c3ae
+| Looks up the session block in the port's session table (0xd2(a4) +
+| 4*(n-1)), copies its bits 0-1 of 0x1d into port 0x17b bits 2-3, and
+| unless it is already current (0x1c bit 1): saves the state of the
+| previous current session 0xbc(a4) (exchanging the port's transmit
+| buffer 0x11a(a4) with the session's 0x2e, and the 0x112/0x116 and
+| 0x126 fields), then makes this session current: 0xbc(a4), 0xc8/0xc9
+| = session number, 0x192(a4).  A session with 0x1c bit 2 set is being
+| started: the port's context is reset and d0 = -14 is returned.
+| Otherwise the session's buffers and fields are loaded into the port.
+| Returns d0 = 1.
+eol c3c8 session bits 0-1 of 0x1d
+eol c3d0 into port 0x17b bits 2-3
+eol c3dc already the current session?
+eol c3ea no previous current session
+eol c428 exchange the transmit buffers
+eol c48c the new current session
+eol c4be 0x107d4: port input routine?
+eol c506 d0 = -14
+
+func c5b0 msg_list_contains
+note c5b0
+| Carry set if a0 is one of the (0xe(a1)) pointers in the list of
+| 6-byte entries (long, word) at 0x12(a1).
+func c5bc msg_list_contains_body
+
+func c5de port_disconnect_all
+note c5de
+| Disconnects all the sessions of a port.  Argument: 4(a5) = port
+| block.  For each of the 8 session slots in use (0x4a or 0x1c not
+| zero), sets the session's 0x1c bit 6 and calls port_disconnect_session.
+func c5ea port_disconnect_all_body
+
+func c636 port_disconnect_session
+note c636
+| Disconnects one session of a port.  Arguments: 4(a5) = port block,
+| 8(a5) = session number.  Saves registers and calls the body.
+func c642 port_disconnect_session_body
+note c642
+| Clears the port's 0x159 bit 4.  If there is no such session returns
+| d0 = -4.  A pending session request on the context (0x130 bit 6) for
+| this session is cancelled through sub_00881a.  A session not yet
+| started (0x4a zero) is freed (lat_session_free) if it was being
+| started (0x1c bit 2).  Otherwise marks the session to be stopped
+| (0x1c bit 7 unless current), resets the port's context (0x128 bit 0,
+| port input routine 0x107d4), and if the session has a circuit queues
+| a stop: 0x4b = 1, state 0x48 = 6, 0x49 = 0, event 9 (sub_00a63a).
+| Returns d0 = 1.
+eol c6d2 d0 = -4: no such session
+eol c742 event 9 for the circuit?
+
+func c74c lat_session_action_c74c
+note c74c
+| Session state table action: sets 0x41(a5) = 2, 0x1e(a5) bit 0 and
+| 0x45(a5) = 1, and schedules the circuit for service (0x3f(a6) bit 0,
+| event 11 through sub_00a620).
+
+func c770 lat_build_stop_slot
+note c770
+| Writes a slot header for ending the session into the session buffer
+| 0x2e(a5): destination slot 0x44(a5), source and count 0, and type
+| 0xc0 (reject, when the port's 0x159 bit 4 is set; 0x4b and 0x47 = 8)
+| or 0xd0 (stop; 0x47 = 0x4b).  LAT slot types are in the high nibble.
+func c77c lat_build_stop_slot_body
+eol c79a slot type 0xc: reject
+eol c7ae slot type 0xd: stop
+
+func c7bc lat_session_action_c7bc
+note c7bc
+| Session state table action (also used by lat_circuit_halt for each
+| session): clears 0x1e bit 0; if 0x46(a5) is 2, or the session is not
+| current and the port is not 0xce, ends it (lat_session_end);
+| otherwise sets 0x4a bit 7 and resets the session's port state.
+
+func c7ec lat_session_reset_port
+note c7ec
+| Saves d0/a3/a4 and calls lat_session_reset_port_body.
+func c7f8 lat_session_reset_port_body
+note c7f8
+| Clears session flags (0x1d bits 2-4, 0x50, 0x1c bit 0) and, if the
+| session is the port's current one, clears the port's 0x342 bit 0,
+| 0x123, 0x124 bit 0 and 0x17a; for a port without 0xce, if 0x124 bit 1
+| was set, calls sub_0131f2(port).
+
+func c874 lat_session_action_c874
+note c874
+| Session state table action: clears 0x1e bit 0, and ends the session
+| (lat_session_end) if the slot in its buffer is a reject or a stop.
+eol c88a reject slot?
+eol c890 stop slot?
+
+func c898 lat_session_end
+note c898
+| Ends a session.  Saves a0-a4 and calls lat_session_end_body.
+func c8a4 lat_session_end_body
+note c8a4
+| Does nothing if 0x1e(a5) bit 0 is set.  Removes the session from its
+| circuit (sub_00a54e, unlink from 0x44(a6) with sub_005278), counts
+| it down (0x41(a6), lat_session_count), schedules the circuit, and
+| then decides from the session state 0x48 and reason 0x49 (see
+| lat_session_stop_reason) whether the port's context is reset or the
+| session is retried; issues messages 514 (counters, 0x38/0x3c) or 013
+| (continuing attempts), and finally frees the session (lat_session_free).
+eol c944 circuit timer from 0x8fc
+eol c9f0 message arguments
+eol ca00 msg 514 (counts of the session)
+eol ca68 reason 0xe7?
+eol cad2 msg 013: continuing attempts
+eol cbb2 port counters at 0xb18/0xb1a
+
+func cbc4 lat_session_stop_reason
+note cbc4
+| For a session in state 5, handles the reasons 0xe7 (marks the node's
+| 0x62 bit for slot 0x44(a3), retries through sub_00aff4), 0xe8
+| (requeues through sub_00809e when 0x12(a4) bit 5 allows) and 0xe9
+| (sets the node state 0x19 to 3, or 7 for the node at 0xc86, and calls
+| sub_006fc8).  Carry set when the session is retried or requeued.
+
+func cc96 lat_node_session_gone
+note cc96
+| Calls sub_00a920, then for the node (a2) of this circuit counts down
+| 0x51(a2) and, when it reaches zero with 0x1a(a2) bit 7 set, calls
+| sub_006f4c.  Clears 0x4a(a5) bit 7.
+
+func ccc8 lat_session_free
+note ccc8
+| Frees a session block.  Saves registers and calls the body.
+func ccd4 lat_session_free_body
+note ccd4
+| Cancels the session's timers, clears its slot table entry
+| (lat_slot_table), updates the port (current session 0xbc, 0xc8/0xc9,
+| session count 0xca) and frees the session's buffers (0x2e, 0x272,
+| 0x34) and the block itself through sub_005398; session number 1 keeps
+| its block.  If the port's access (0x48(a4) bits 0-1) is 1 or 3, or it
+| has no sessions left, the port's context is reset with interrupts at
+| level 5: input routine 0x107d4, port bit in 0x8e9, context state
+| 0x128 = 4, 0x12e bit 2, 0xcd = 1, 0x12b = 2.
+eol cd28 lat_slot_table entry of slot 0x43
+eol cea4 interrupt level 5
+eol ced0 port bit in 0x8e9
+
+func cf06 lat_circuit_halt
+note cf06
+| Halts a virtual circuit (a6).  Saves a0/a2/a5 and calls the body.
+func cf12 lat_circuit_halt_body
+note cf12
+| If the circuit is busy (0x3e bit 0) only marks it (0x3e bit 3).
+| Unless it is in state 1, stops each session (0x1c bit 2 and
+| lat_session_action_c7bc).  When no sessions remain, frees it: clears
+| its lat_circuit_table entry, unlinks it from lat_circuit_list, counts
+| down 0xad8/0xb28, detaches it from its node (0x3c/0x40 of the node,
+| 0xb2a), and frees its buffers 0x10, 0xc and the block (sub_0053e0).
+
+func d028 lat_notify_context
+note d028
+| For a port with 0xce set and a context without 0x12e bit 7, calls
+| sub_01dfe6(port, 0xe(a3), a3).
+func d034 lat_notify_context_body
+
+func d068 lat_notify_context_end
+note d068
+| Calls sub_01270c(port a4, context a3), for a port with 0xce set only
+| when the context is not 0x12e bit 7 and 0xd(a3) is not zero.
+
+func d09e lat_notify_c386
+note d09e
+| Calls sub_01c386(session a5).
+
+func d0ba lat_notify_port_session
+note d0ba
+| Calls sub_012e76(port a4, session a5).
+
+func d0da lat_node_insert
+note d0da
+| Inserts the node block a2 in lat_node_list (sub_0052ce).
+
+func d0fe lat_call_b20c
+note d0fe
+| Calls sub_00b20c(a0, a4).
+
+func d11e lat_call_c340
+note d11e
+| Calls sub_01c340(a0, a0, d0).
+
+func d140 modem_signal_check_action
+note d140
+| Calls modem_signal_check(port a4).  Reached only through a pointer.
+
+func d15c make_default_server_name
+note d15c
+| Writes the default server name to (a1): a counted string of 16
+| characters, "LAT_" and the 12 hex digits of the 6 bytes at (a0) (the
+| Ethernet address), for example "LAT_08002B0A0B0C".
+eol d160 length 16
+eol d164 "LAT_"
+
+label d1a8 connect_error_messages
+data d1a8 d1ea struct:w,p
+note d1a8
+| Connection failure messages, used by sub_00ae02: records of a
+| negative status code (word) and the message (long).
+
+# ----------------------------------------------------------------------
+# Modem control and flow control, 0xd1ea-0xe23e.
+#
+# Signals, one bit per port (bit n-1 = port n):
+#   MODEM_DTR 0x1000a1 (dtr_shadow)   DTR
+#   MODEM_DSRS 0x1000a3 (dsrs_shadow)    DSRS, data signaling rate select (see below)
+#   DUART OP0/OP1 (rts_shadow)         RTS (OP0 channel A, OP1 B)
+#   MODEM_DSR  0x1000a5 (modem_dsr)    DSR
+#   MODEM_DCD  0x1000a7 (modem_dcd)    DCD (carrier)
+#   DUART IP0/IP1 (modem_cts)          CTS (inverted by the hardware)
+#   MODEM_RI  0x1000a9 (modem_ri)     RI (ring)
+#   MODEM_SMI  0x1000ab (modem_smi)     SMI, speed mode indicate
+#
+# Port block fields used here (a4): 8 port number 1-8, 0xa DUART
+# command register of the channel, 0xe speed (clock select code),
+# 0xf bit 7 output flow control, bit 6 input flow control, 0x10 flow
+# control type (6 CTS/RTS, 7 DSR/DTR), 0x11 bit 0 modem control,
+# bit 3 DTR wait, bit 4 DSR logout, bit 5 DSRS toggling when dialing?,
+# bit 6 signal check?, 0x14 bit 0 dual speed (alternate speed 0x8f),
+# 0x48 bits 0-1 access, 0x154 mode (0 none, 2 modem control, 4 DSR/DTR,
+# 5 CTS/RTS), 0x155 flags (bit 0 input on, 1 output on, 3 alternate
+# speed in use, 4 DTR wait, 6 alternate speed is the faster, 7 input
+# stopped), 0x156 modem state, 0x157 last event.
+
+func d1ea modem_init_all
+note d1ea
+| Initializes the modem control of all ports.  Saves registers and
+| calls modem_init_all_body.
+func d1f6 modem_init_all_body
+note d1f6
+| Writes 0x5c to CONFIG_LATCH, reads the initial CTS bits (DUART IP0/IP1
+| of the four DUARTs) and the four status registers into modem_dsr...
+| modem_smi and modem_prev_dsr... modem_prev_smi, then for each port: a
+| port that failed its self test (its bit in rom_param_block+0x4d) goes
+| to state 4 (dead), the others are set up by modem_port_init.
+eol d1f6 board control latch value
+eol d206 +0x16 is DUART3_IP_OPCR
+eol d20c IP of this DUART
+eol d210 IP0 = CTS A, IP1 = CTS B
+eol d21c next DUART down
+eol d224 inputs are active low
+eol d29e port failed its self test?
+eol d2a4 state 4: dead
+
+func d2ba modem_reinit_timer
+note d2ba
+| Timer callback (4(a5) = port block): sets up the port again with
+| modem_port_init.
+func d2c6 modem_reinit_timer_body
+
+func d2d4 modem_port_init
+note d2d4
+| Sets up the modem control of one port (a4).  Saves registers and
+| calls modem_port_init_body.
+func d2e0 modem_port_init_body
+note d2e0
+| Stops output, computes the flow control mode (modem_get_mode), and
+| sets the outputs and the state:
+| - access 2 (bits 0-1 of 0x48): DTR, RTS and DSRS off, state 6, input
+|   and output off;
+| - mode 2 (modem control): DSRS off; with DTR wait DTR and RTS off,
+|   state 8 (wait for a ring); otherwise DTR and RTS on, state 10;
+| - otherwise, on hardware with modem control (DUART1 IP5) and unless
+|   0x8d6 bit 7+n: DTR and RTS on; for CTS/RTS (mode 5) and DSR/DTR
+|   (mode 4) flow control the transmitter's CTS enable (MR2 bit 4) is
+|   cleared, and output starts only if CTS (or DSR) is on; state 2.
+| Then makes modem_poll_changes see all the asserted inputs of the port
+| as changes, and posts event 1 when the port's session needs it.
+eol d2ec +0x16 is DUART1_IP_OPCR
+eol d2fa access 2: port disabled?
+eol d30c DTR off
+eol d328 RTS off (reset OP bit)
+eol d346 DSRS off
+eol d358 state 6
+eol d36c sub_0089a4: port changed?
+eol d378 DUART1 IP5: modem control hardware?
+eol d38e port without modem control?
+eol d39c mode 2: modem control
+eol d3ae DTR on
+eol d3ca RTS on (set OP bit)
+eol d3de mode 5: CTS/RTS flow control
+eol d3e4 IMR: input port change only
+eol d3ea accesses for recovery time?
+eol d3ee read MR1; pointer moves to MR2
+eol d3f6 MR2 bit 4 off: no CTS enable Tx
+eol d402 output flow control?
+eol d40a CTS on?
+eol d42c mode 4: DSR/DTR flow control
+eol d440 DSR on?
+eol d450 state 2: no modem control
+eol d472 IMR: input port change only
+eol d47c MR1, then MR2
+eol d484 MR2 bit 4 off: no CTS enable Tx
+eol d494 DSRS off
+eol d4a6 DTR wait?
+eol d4ba DTR on
+eol d4d6 RTS on
+eol d4ea state 10: DTR on, idle
+eol d506 DTR off
+eol d522 RTS off
+eol d536 state 8: wait for a ring
+eol d56a interrupts off to level 4
+eol d572 asserted inputs count as changes
+eol d57e modem change pending
+eol d586 interrupt level 3
+eol d5aa event 1
+eol d5ae port bit in 0x8e9
+
+func d5c2 modem_port_logout
+note d5c2
+| Clears the alternate speed flag, calls sub_012440(port) (probably to
+| reset the port's line parameters) and sets the port up again.
+
+func d5e8 modem_get_mode
+note d5e8
+| Saves a6 and calls modem_get_mode_body.
+func d5f4 modem_get_mode_body
+note d5f4
+| Sets 0x154(a4): 2 if modem control is enabled (0x11 bit 0; DTR wait,
+| 0x11 bit 3, is copied to 0x155 bit 4), else, on hardware with modem
+| control (DUART1 IP5), 5 for flow control type 6 (CTS/RTS) and 4 for
+| type 7 (DSR/DTR); 0 otherwise.
+eol d60a mode 2: modem control
+eol d618 DTR wait
+eol d620 DUART1 IP5: modem control hardware?
+eol d630 mode 5: CTS/RTS
+eol d640 mode 4: DSR/DTR
+
+func d648 modem_event_14
+note d648
+| Posts event 14 to the port (4(a5)) if its context's 0x128 bit 2 is
+| set.
+func d654 modem_event_14_body
+
+func d66c modem_hangup_request
+note d66c
+| Posts event 3 (hang up / log out) to the port 4(a5).
+func d678 modem_hangup_request_body
+
+func d684 dsr_interrupt
+note d684
+| Interrupt (vector offset 0x180): reads MODEM_DSR (DSR of ports 1-8,
+| the read clears the interrupt), stores it in modem_dsr, sets the bits
+| that differ from modem_prev_dsr in modem_change_dsr, and flags the
+| change for the scheduler (hw_config bit 2).
+func d6b2 dcd_interrupt
+note d6b2
+| Interrupt (vector offset 0x184): the same for MODEM_DCD (DCD).
+func d6e0 ri_interrupt
+note d6e0
+| Interrupt (vector offset 0x188): the same for MODEM_RI (RI).
+func d70e si_interrupt
+note d70e
+| Interrupt (vector offset 0x190): the same for MODEM_SMI.
+func d73c cts_interrupt
+note d73c
+| Interrupt (vector offset 0x18c), the DUARTs' own interrupt: for each
+| DUART reads the input port, reads IPCR (clearing the change
+| interrupt), rewrites IMR (0x80, input port change only) and ACR
+| (0xc3), and collects IP0/IP1 (CTS of channels A and B), inverted, into
+| modem_cts; changes go to modem_change_cts.
+eol d74a IP
+eol d752 IPCR: clears the interrupt
+eol d75a IMR: input port change only
+eol d764 ACR: BRG set 2, timer, IP0/IP1 change
+eol d77e inputs are active low
+
+func d7a2 modem_poll_changes
+note d7a2
+| Called by the scheduler when hw_config bit 2 is set: with interrupts
+| at level 4 copies the five signal bytes (modem_dsr...) to
+| modem_prev_dsr... and the change bits to modem_change_work (clearing
+| modem_change_dsr...), then dispatches the changes
+| (modem_dispatch_changes).
+func d7ae modem_poll_changes_body
+eol d7ae interrupts off to level 4
+
+func d7e8 modem_dispatch_changes
+note d7e8
+| For each of the 5 signal bytes and each port whose bit changed, maps
+| the signal and its new level to an event (modem_signal_event) and
+| posts it to the port (modem_event).
+func d7f4 modem_dispatch_changes_body
+eol d81a new level of the signal
+
+func d838 modem_signal_event
+note d838
+| Returns in d0 the event for a change of the signal whose
+| modem_prev_dsr... byte is at a2, d0 = new level (0 or 1), from
+| modem_event_codes.  An unknown a2 is a bugcheck (code 0x261).
+func d844 modem_signal_event_body
+
+func d872 modem_event
+note d872
+| Posts event d0 to the modem state machine of port a4.  The state
+| (0x156) selects a table through the pointer table at 0x3da8 (states
+| 2, 4, ... 0x1c); each entry is the event (byte), the next state (byte,
+| 0 for none) and an action (long, called with a4 = port and a5 = the
+| channel's command register).  The table ends with a zero word.
+| Events: 1 session needs the port, 3 hang up, 4/5 DSR on/off, 6/7 CTS
+| on/off, 8/9 DCD on/off, 10/11 SMI on/off, 12/13 RI on/off, 14 port
+| context ended?.  States: 2 no modem control, 4 dead or hanging up,
+| 6 DTR off (or dialing), 8 wait for a ring (DTR off), 10 idle with DTR
+| on, 12 wait for CTS and DCD, 14 connected, 16 carrier lost, 18 wait
+| for DSR, 20/22 DSR on (CTS off/on), 24 unused?, 26/28 waiting for
+| signals (signal check).  All the next states in the tables are 0: the
+| actions set the state themselves.
+eol d87a state tables
+eol d8a4 the action
+eol d8aa next state
+
+func d8be modem_ring
+note d8be
+| Event 12 (ring) in states 8 and 10: unless DSR is already on, starts
+| a 30 s timer (0x84) to hang up and raises DTR and RTS (modem_answer).
+func d8ca modem_ring_body
+eol d8dc timer 0x84
+eol d8e2 30 s
+eol d8e8 hang up when it expires
+
+func d8fc modem_dial
+note d8fc
+| Event 1 (a session wants the port) in states 8 and 10.  With 0x11
+| bit 5 set: turns DSRS on, starts timer 0x80 (2 s, modem_dial_timer,
+| which toggles DSRS until DSR comes on) and timer 0x81 (30 s, hang up),
+| state 6.  Otherwise raises DTR and RTS and waits for DSR
+| (modem_raise_dtr).
+eol d90e DSRS on
+eol d924 timer 0x80, 2 s
+eol d942 timer 0x81, 30 s
+eol d95c state 6
+
+func d96e modem_dial_timer
+note d96e
+| Timer 0x80 callback (4(a5) = port block).
+func d97a modem_dial_timer_body
+func d988 modem_dial_check
+note d988
+| If DSR is on: cancels timer 0x81, turns DSRS off and raises DTR and RTS
+| (modem_raise_dtr).  Otherwise toggles DSRS and restarts timer 0x80
+| (2 s).  Also the action of event 4 in state 24, which nothing seems to
+| enter.
+func d994 modem_dial_check_body
+eol d9a6 cancel timer 0x81
+eol d9bc DSRS off
+eol d9e8 DSRS on
+eol da06 DSRS off
+eol da1c timer 0x80, 2 s
+
+func da38 modem_answer
+note da38
+| State 10; DTR and RTS on; reports the port's session if needed
+| (modem_session_ready).
+eol da38 state 10
+eol da4c DTR on
+eol da68 RTS on
+
+func da82 modem_raise_dtr
+note da82
+| Raises DTR and RTS; if DSR is not on, starts timer 0x83 (2 s,
+| modem_dsr_timer) and goes to state 18 (wait for DSR); otherwise
+| proceeds with modem_dsr_on.
+func da8e modem_raise_dtr_body
+eol da98 DTR on
+eol dab4 RTS on
+eol dade timer 0x83, 2 s
+eol daf8 state 18: wait for DSR
+
+func db0a modem_dsr_timer
+note db0a
+| Timer 0x83 callback (4(a5) = port block).
+func db16 modem_dsr_timer_body
+func db24 modem_select_speed
+note db24
+| Saves d0/a6 and calls modem_select_speed_body.
+func db30 modem_select_speed_body
+note db30
+| State 22 if CTS is on, else 20.  With dual speed (0x14 bit 0) finds
+| which of the speed 0xe(a4) and the alternate speed 0x8f(a4) comes
+| first in modem_speed_order (fastest first): if the alternate is the
+| faster, sets 0x155 bit 6 and turns DSRS off, otherwise clears it and
+| turns DSRS on (DSRS on also without dual speed).  An unknown speed is a
+| bugcheck (code 0x260).  Then starts output and input.
+eol db3e state 22
+eol db4a state 20
+eol db54 dual speed?
+eol db66 clock select code
+eol db6e modem_speed_order
+eol db78 the speed comes first
+eol db7c the alternate speed comes first
+eol db90 DSRS off
+eol dbce DSRS on
+
+func dbee modem_dsr_on
+note dbee
+| DSR came on: cancels the port's timers (unless 0xce(a4)), stops
+| input and output, and checks CTS and DCD (modem_check_carrier).
+eol dbf6 cancel all the port's timers
+
+func dc0c modem_carrier_action
+note dc0c
+| Action called through a pointer (4(a5) = port block): checks CTS and
+| DCD (modem_check_carrier).
+func dc18 modem_carrier_action_body
+func dc26 modem_check_carrier
+note dc26
+| Saves registers and calls modem_check_carrier_body.
+func dc32 modem_check_carrier_body
+note dc32
+| If CTS and DCD are both on: cancels timer 0x84; with dual speed,
+| when SMI selects the alternate speed (SMI on, the faster speed, and the
+| alternate is the faster; or SMI off and the alternate is the slower),
+| writes the alternate
+| speed to the channel's CSR, sets 0x155 bit 3 and sets the stop bits in
+| MR2 (1 above 150 baud, 2 at 150 baud and below); then state 14
+| (connected), starts output and input, and, if the context's 0x128
+| bit 2 is set, starts a 120 s timer (0x88) to hang up.  Otherwise
+| state 12 (wait for CTS and DCD).
+eol dc38 CTS on?
+eol dc42 DCD on?
+eol dc4e cancel timer 0x84
+eol dc5a dual speed?
+eol dc62 SMI on?
+eol dc7c alternate speed
+eol dc80 CSR: clock select
+eol dc84 alternate speed in use
+eol dc8a MR2: stop bit length
+eol dc90 0x33: 150 baud both ways (BRG set 2)
+eol dc96 1 stop bit
+eol dc9e 2 stop bits
+eol dca8 state 14: connected
+eol dcca timer 0x88
+eol dcd0 120 s
+eol dce6 state 12: wait for CTS and DCD
+
+func dcf2 modem_session_ready
+note dcf2
+| If the port's 0x159 bit 4 is set (a session waits for the port),
+| clears it and schedules the session's circuit (0x124(a4) bit 0,
+| 0x3f(a6) bit 0, event 11 through sub_00a620).
+func dcfe modem_session_ready_body
+
+func dd26 modem_carrier_lost
+note dd26
+| Event 9 (DCD off) in state 14: stops output and input, state 16, and
+| starts timer 0x85 (2 s) to hang up unless the carrier returns.
+eol dd2e state 16: carrier lost
+eol dd3c timer 0x85, 2 s
+
+func dd58 modem_carrier_back
+note dd58
+| Events 6 (CTS on) in state 14 and 8 (DCD on) in state 16: cancels
+| timer 0x85, starts output if CTS is on, starts input, state 14.
+func dd64 modem_carrier_back_body
+eol dd66 cancel timer 0x85
+eol dd88 state 14
+
+func dd94 modem_hangup_timer
+note dd94
+| Timer callback (4(a5) = port block) for the timers 0x81, 0x84, 0x85
+| and 0x88: hangs up.
+func dda0 modem_hangup_timer_body
+func dda8 modem_hangup
+note dda8
+| Hangs up the port (a4; the action of event 3 and of the hang-up
+| timers).  Saves a3 and calls modem_hangup_body.
+func ddb4 modem_hangup_body
+note ddb4
+| Counts the port down in 0xb18/0xb1a (if its context is not 0x128 bit
+| 2 or 0x130 bit 2), stops output and input, cancels the port's timers
+| (unless 0xce(a4)), calls sub_01361c(port) if 0x119 bit 3, and starts
+| timer 0x86 (0.32 s, modem_hangup_drop); state 4.
+eol ddf2 cancel all the port's timers
+eol de20 timer 0x86, 0.32 s
+eol de36 state 4
+
+func de42 modem_hangup_drop
+note de42
+| Timer 0x86 callback (4(a5) = port block): DTR and RTS off, back to
+| the normal speed (0x155 bit 3 off, sub_01245a(port)), and timer 0x87
+| (5 s, modem_reinit_timer) to set the port up again; state 4.
+func de4e modem_hangup_drop_body
+eol de60 DTR off
+eol de7c RTS off
+eol deb4 timer 0x87, 5 s
+eol dece state 4
+
+func deda modem_flow_signal
+note deda
+| Events 4-7 (DSR or CTS changed) in state 2 (no modem control).
+func dee6 modem_flow_signal_body
+note dee6
+| DSR on: in DSR/DTR mode (4) with output flow control, starts output.
+| DSR off: in DSR/DTR mode stops output; otherwise with DSR logout (0x11
+| bit 4) counts the port down and logs it out (modem_port_logout).
+| Otherwise, in CTS/RTS mode (5) with output flow control, starts or
+| stops output as CTS is on or off; in other modes checks the signals
+| (modem_check_signals).
+eol df20 DSR logout?
+
+func df5c port_count_down
+note df5c
+| Counts the port down in 0xb1a and 0xb18 unless its context has 0x128,
+| 0x12e or 0x130 bit 2 set.
+func df68 port_count_down_body
+
+func df92 flow_stop_input
+note df92
+| Called through a pointer when the port's receive buffer fills: with
+| input flow control (0xf bit 6), drops RTS (CTS/RTS mode) or DTR
+| (DSR/DTR mode) and sets 0x155 bit 7 (input stopped).
+func df9e flow_stop_input_body
+eol dfa2 input flow control?
+eol dfbc RTS off
+eol dfe4 DTR off
+eol dff6 input stopped
+
+func dffe flow_start_input
+note dffe
+| Called by sub_013204 when the receive buffer has room again: raises
+| RTS (CTS/RTS mode) or DTR (DSR/DTR mode) and clears 0x155 bit 7.
+func e00a flow_start_input_body
+eol e020 RTS on
+eol e048 DTR on
+
+func e062 duart_op_bit
+note e062
+| For the port a4 with a5 = its channel's command register: returns in
+| a6 the command register of channel A of the same DUART (so 0x18(a6)
+| is the DUART's set output bits register and 0x1a(a6) its reset
+| output bits register) and in d0 the output bit of the channel's RTS
+| (1 = OP0 for channel A, 2 = OP1 for channel B).
+eol e07a channel B: CRB - 0x10 = CRA
+
+func e084 modem_signal_check
+note e084
+| Argument: 4(a5) = port block.  With signal check (0x11 bit 6), if the
+| port is waiting for signals or none of its inputs is on, puts it in
+| state 26 (modem control) or 28 and returns carry set.
+func e090 modem_signal_check_body
+eol e0a2 state 26
+eol e0ae state 28
+
+func e0ca modem_signals_back
+note e0ca
+| Action of a signal coming on in states 26/28: sets the port's bit in
+| 0x8e9 and sets the port up again.
+func e0d6 modem_signals_back_body
+
+func e0ea modem_any_signal
+note e0ea
+| Carry set if none of the port's five modem inputs is on.
+func e0f6 modem_any_signal_body
+
+func e11e modem_check_signals
+note e11e
+| With signal check (0x11 bit 6), if none of the port's inputs is on,
+| counts the port down and posts event 3 (hang up).
+func e12a modem_check_signals_body
+
+func e144 modem_waiting_signals
+note e144
+| Carry set if signal check (0x11 bit 6) is on and the port is in state
+| 26 or 28 or none of its inputs is on.
+
+func e16e port_timer_start
+note e16e
+| Starts timer d0 of port a4: d1 = time in ticks (10 ms), d2 = the
+| callback (called with 4(a5) = the port block).  Uses sub_005d9a.
+
+func e194 port_timer_cancel
+note e194
+| Cancels the port's timer d0 (0: all of them) with sub_005ee6.
+
+func e1b4 port_output_on
+note e1b4
+| Sets 0x155 bit 1 (output on) and, if the port's 0x159 bit 1 is set,
+| resumes output (sub_013264).
+
+func e1d0 port_input_on
+note e1d0
+| Sets 0x155 bit 0 (input on) and, if the port's 0x159 bit 0 is set,
+| enables input (sub_013236).
+
+func e1ec port_output_off
+note e1ec
+| Clears 0x155 bit 1 and stops output (sub_0132de).
+
+func e200 port_input_off
+note e200
+| Clears 0x155 bit 0 and disables input (sub_0132c2).
+
+func e214 modem_port_dead
+note e214
+| Argument: 4(a5) = port block.  Carry set if the port has modem
+| control and is in state 4 (hanging up or dead).
+func e220 modem_port_dead_body
+
+label e240 modem_speed_order
+data e240 e24d byte
+eol e240 19200 9600 4800 2400 2000 1800 1200 ...
+label e24d modem_speed_order_end
+label e24e modem_event_codes
+data e24d e24e byte
+data e24e e262 struct:w,b,b
+note e24e
+| For each modem signal: the address of its modem_prev_dsr... byte,
+| then the events for the signal going off and on.
+
+# ----------------------------------------------------------------------
+# LANCE Ethernet driver, 0xe262-0xeb86.
+
+func e262 lance_init
+note e262
+| Initializes the Ethernet controller.  Argument: 4(a5) = station
+| address, 8(a5) = flag (0xb(a5) nonzero sets lance_flags bit 2).
+| Saves registers and calls lance_init_body.
+func e26e lance_init_body
+note e26e
+| Counts the initialization (0xe1c/0xe20, 64 bits), stops the LANCE,
+| keeps the address in enet_address and puts it, byte swapped, in the
+| initialization block, sets up the rings (32 receive descriptors from
+| lance_rx_ring, all on the dummy buffer 0x5cd00, and 8 empty transmit
+| descriptors at lance_tx_ring) and their pointers, sets the counter
+| block size, and the first time allocates the transmit copy buffer
+| (1524 bytes from pool 0x30b00).
+eol e282 RAP = CSR0
+eol e288 CSR0: STOP
+eol e2c0 ROM parameter block NVRAM status bit 2
+eol e2c6 NVRAM byte 0xba
+eol e2d6 initialization block PADR
+eol e2de byte swapped for the LANCE
+eol e300 rings on an 8-byte boundary
+eol e318 initialization block RDRA
+eol e320 last receive descriptor
+eol e328 first transmit descriptor
+eol e334 initialization block TDRA
+eol e33c last transmit descriptor
+eol e34a RMD0/1: 0x5cd00, OWN
+eol e350 RMD2: BCNT -1518
+eol e366 counter block: 60 words
+eol e37e set up only once
+eol e394 1524 bytes
+eol e3b4 lance_tx_buffer
+
+func e3bc lance_start
+note e3bc
+| Starts the LANCE: loads CSR1/CSR2 with the initialization block
+| address, CSR3 with BSWP, sets INIT and INEA and waits for the
+| interrupt routine to report IDON (a bugcheck, code 0x212, if it does
+| not in 100 loops), then sets STRT and INEA.
+func e3c8 lance_start_body
+eol e3ce RAP = CSR1
+eol e3da CSR1: low address
+eol e3de RAP = CSR2
+eol e3e4 CSR2: high address
+eol e3e6 RAP = CSR3
+eol e3ec CSR3: BSWP (bytes swapped)
+eol e3f6 RAP = CSR0
+eol e3fc CSR0: INIT, INEA
+eol e426 CSR0: STRT, INEA
+
+func e42c lance_give_rx_buffer
+note e42c
+| Gives a receive buffer to the LANCE.  Arguments: 4(a5) = buffer, 8(a5)
+| = 0 for a LAT buffer (counted in lance_rx_lat), else 1 (counted in
+| lance_rx_other).  The buffer keeps its descriptor at -0xa.  The buffer
+| goes in the descriptor at lance_rx_refill if the previous descriptor
+| still belongs to the LANCE; otherwise the refill pointer advances,
+| and if it reaches lance_rx_next the LANCE is stopped and restarted
+| (sub_004ea8).
+func e438 lance_give_rx_buffer_body
+eol e462 OWN
+eol e46e last descriptor owned by the LANCE?
+eol e478 interrupts off to level 6
+eol e480 previous descriptor owned by the LANCE?
+eol e4a8 RAP = CSR0
+eol e4ae CSR0: STOP
+eol e4b4 restart the Ethernet
+eol e4c0 RMD0/1: buffer address, OWN
+eol e4c2 RMD2: BCNT -1518
+func e4d0 lance_rx_refill_advance
+note e4d0
+| Advances lance_rx_refill to the next receive descriptor (wrapping).
+
+func e4ec lance_read_counters
+note e4ec
+| Copies the Ethernet counter block, with the seconds since zeroed
+| (from 0xb58) in its first long, to 4(a5).
+func e4f8 lance_read_counters_body
+
+func e512 lance_transmit
+note e512
+| Transmits a message.  Argument: 4(a5) = message (a fragment count at
+| 0xe and a list of 6-byte fragments, word length and long address, at
+| 0x10).  Saves registers and calls lance_transmit_body.
+func e51e lance_transmit_body
+note e51e
+| If the transmitter is busy (lance_flags bit 1), marks the message
+| queued (8(a1) bit 5) and appends it to lance_tx_queue.  Otherwise
+| copies the fragments into the transmit copy buffer (whose header
+| keeps the message and the descriptor), pads the frame to 60 bytes,
+| hands the descriptor to the LANCE (BCNT, OWN, STP, ENP), keeps the
+| message in lance_tx_msg, sets TDMD and advances lance_tx_next.
+eol e57e words, rounding odd lengths up
+eol e59a pad to the 60-byte minimum
+eol e5b6 BCNT -60
+eol e5cc TMD2: BCNT
+eol e5d0 TMD1: OWN, STP, ENP
+eol e5e6 RAP = CSR0
+eol e5ec CSR0: TDMD, INEA
+
+func e60c lance_zero_counters
+note e60c
+| Clears the Ethernet counter block and the seconds since zeroed
+| (0xb58).
+func e618 lance_zero_counters_body
+
+func e62e lance_interrupt
+note e62e
+| LANCE interrupt (vector offset 0x17c).  Reads CSR0 and writes it back
+| with INEA (clearing the flags), keeps it in lance_csr0, and handles:
+| MERR (a bugcheck, code 0x211), MISS (stop, restart, count 0xe08), BABL
+| (count 0xdd0), CERR (count 0xdd8 unless lance_flags bit 2), RINT
+| (lance_receive), TINT (lance_transmit_done), and IDON (lance_idon;
+| retransmits a message interrupted by the initialization).  Counters
+| saturate at 0xffffffff.
+eol e636 LANCE_RDP
+eol e63c RAP = CSR0
+eol e646 write back the flags, INEA
+eol e652 ERR
+eol e658 MERR: memory error
+eol e672 MISS: missed frame
+eol e678 CSR0: STOP
+eol e67e restart the Ethernet
+eol e69c BABL: babble
+eol e6b0 CERR: collision check failed
+eol e6ce RINT
+eol e6d8 TINT
+eol e6ea IDON
+eol e6f0 initialization done
+eol e6f8 a message to transmit again?
+
+func e72c lance_receive
+note e72c
+| Processes the received frames: for each receive descriptor at
+| lance_rx_next that the LANCE has released, counts errors (FRAM 0xdf8,
+| CRC 0xdf0, OFLO 0xe00) or the frame and its bytes (0xdd4, 0xdc4),
+| filters the destination (our address, or a multicast address in
+| lance_multicast; others counted in 0xb72 or 0xe18; our own multicast
+| frames are dropped), and passes LAT frames (type 0x6004) to
+| sub_009470 and the rest to sub_00620a, counting the buffers.  Frames
+| on the dummy buffer and errored frames are discarded and their
+| buffers given back to the ring.  The descriptor is then reset to the
+| dummy buffer and the pointer advanced.
+eol e734 OWN: still the LANCE's
+eol e746 the dummy buffer: no buffer
+eol e750 ERR
+eol e758 FRAM: framing error
+eol e76e CRC error
+eol e782 OFLO: overflow
+eol e796 BUFF: frame continues
+eol e7a8 back to the dummy buffer
+eol e800 frames received
+eol e810 RMD3: MCNT
+eol e814 less header and CRC (18)
+eol e818 bytes received
+eol e82a multicast destination?
+eol e830 our address
+eol e840 multicast source?
+eol e846 unrecognized destination
+eol e84e LAT?
+eol e868 LAT receive
+eol e87a a buffer for other protocols?
+eol e888 no buffer for the frame
+eol e89a lance_multicast: count, addresses
+eol e8a8 unrecognized multicast destination
+eol e8c4 from ourselves?
+eol e8f0 multicast bytes received
+eol e902 multicast frames received
+eol e922 protocol dispatch
+eol e932 RMD0/1: dummy buffer, OWN
+eol e938 RMD2: BCNT -1518
+
+func e962 lance_return_buffer
+note e962
+| Gives the buffer a2 back to the receive ring (lance_give_rx_buffer,
+| kind 1).
+
+func e986 lance_transmit_done
+note e986
+| Completes the transmitted frame at lance_tx_done: counts the errors
+| (LCAR 0xdc8; UFLO 0xde8, which restarts the Ethernet; BUFF is a
+| bugcheck, code 0x214; RTRY 0xdc0; LCOL 0xde0) or the success (MORE
+| 0xe14, ONE 0xe0c, DEF 0xe04, bytes 0xdcc, frames 0xddc, multicast
+| 0xdec/0xdfc), stores the status (0 or 0xffff) at 0x76 of the message
+| and completes it (sub_0092ee), clears the busy flag and transmits the
+| next queued message.
+eol e9a8 ERR
+eol e9b0 TMD3
+eol e9b8 LCAR: loss of carrier
+eol e9cc UFLO: underflow
+eol e9d4 restart the Ethernet
+eol e9f8 BUFF
+eol ea12 RTRY: too many collisions
+eol ea26 LCOL: late collision
+eol ea46 MORE: several retries
+eol ea5a ONE: one retry
+eol ea6e DEF: deferred
+eol ea84 TMD2: -BCNT
+eol ea88 less the 14-byte header
+eol ea8c bytes sent
+eol ea9e frames sent
+eol eaac multicast?
+eol eab2 multicast bytes sent
+eol eac4 multicast frames sent
+eol eaf2 status of the message
+eol eb02 message transmitted
+eol eb10 transmitter free
+eol eb18 next queued message
+
+label eb64 lance_init_block
+data eb64 eb66 word
+data eb66 eb6c word
+data eb6c eb74 word
+data eb74 eb78 word
+data eb78 eb7c word
+note eb64
+| The LANCE initialization block: MODE 0, PADR (filled in, byte
+| swapped), LADRF (logical address filter), RDRA (low word filled in)
+| with RLEN 5 (32 descriptors), TDRA with TLEN 3 (8 descriptors).
+eol eb64 MODE
+eol eb66 PADR
+eol eb6c LADRF
+eol eb74 RDRA, RLEN 32
+eol eb78 TDRA, TLEN 8
+label eb7c lance_multicast
+data eb7c eb80 long
+data eb80 eb86 byte
+note eb7c
+| The multicast addresses accepted: a count, then the addresses; only
+| 09-00-2B-00-00-0F, the LAT multicast address.
+eol eb80 09-00-2B-00-00-0F: LAT
+
+# ----------------------------------------------------------------------
+# Command actions (called by the command parser through its tables at
+# 0x1606-0x42ca) and their helpers, 0xeb86-0x10000.  They take 4(a5) =
+# the port block of the user's port; a2 = msg_args, d1 = cmd_flags.
+
+func eb86 cmd_target_port
+note eb86
+| Selects the port a command works on (cmd_target_port_body).  Returns
+| d0 = 1 with a0 = the port block and a3 its 0xc4 context, or d0 = 0xf7
+| when there is an error, which is reported once (message_report).
+func ebae cmd_target_port_body
+note ebae
+| With a PORT argument (cmd_flags bit 11) the port is cmd_port; using
+| another port than the user's own requires privilege (msg 704).
+eol ebbc PORT given?
+eol ebda privilege required?
+eol ebe0 msg 704: requires privilege
+
+func ec0a cmd_broadcast
+note ec0a
+| BROADCAST [PORT list | ALL] "text".  Saves registers and calls the
+| body.
+func ec16 cmd_broadcast_body
+note ec16
+| Unless broadcasts are disabled on the server (0x865 bit 4, message
+| "%A %IS %Ka" with "Broadcast"), sends message 501 ("From port n,
+| text") to each port of the list (cmd_port_mask; with ALL all 8 ports,
+| which needs privilege).  A port that is busy (0x17b bits 2-3) or has
+| broadcast disabled (0x14 bit 4) is listed after message 111.
+eol ec2a broadcast disabled?
+eol ec56 ALL?
+eol ec84 starting with port 1
+eol ecb2 end the text with CR
+eol ecf8 broadcast enabled on the port?
+eol ed06 msg 111
+eol ed1c "%4S"
+eol ed26 "%8S... at port n"
+eol ed46 msg 501: From port n, text
+
+func ed7c cmd_remove_queue
+note ed7c
+| REMOVE QUEUE {ENTRY n | NODE name | SERVICE name | ALL} (needs
+| privilege).  Saves registers and calls the body.
+func ed88 cmd_remove_queue_body
+note ed88
+| ENTRY n (1-9999) removes that entry (queue_remove_entry) and reports
+| message 705 if there is none; NODE, SERVICE and ALL remove each entry
+| of queue_list that queue_match_table accepts.
+eol edbe 9999
+eol edf2 queue_match_table
+label ee24 queue_match_table
+data ee24 ee30 ptr
+note ee24
+| Queue entry matchers for REMOVE QUEUE NODE, SERVICE and ALL.  Each is
+| called with a4 = queue entry and returns carry clear and d3 = the
+| entry number (0x12(a4)) when the entry matches.
+func ee30 queue_match_all
+func ee3a queue_match_node
+note ee3a
+| Matches the queue entry whose node (0x1a(a4), name at +8) is named
+| cmd_string.
+func ee64 queue_match_service
+note ee64
+| Matches the queue entry whose service (0x1e(a4), name at +8) is named
+| cmd_string.
+
+func ee94 maybe_clear_screen
+note ee94
+| Argument: 4(a5) = port block.  Clears the screen (ESC [2J ESC [H) if
+| d1 bit 15 is set or the port's 0x14 bit 2.
+func eea0 maybe_clear_screen_body
+
+func eebe cmd_lock
+note eebe
+| LOCK.  Unless LOCK is disabled (0x865 bit 3, message "%A %IS %Ka"
+| with "Lock"), prompts "Lock Password>" with the password state
+| 0x14b(context) = 4.
+func eeca cmd_lock_body
+eol eeca lock disabled?
+eol eeec password state 4: lock password
+eol eef2 "Lock Password> "
+
+func ef20 lock_password_entered
+note ef20
+| Password input routine for state 4 (the table at 0x1b5aa): keeps the
+| lock password (1-6 characters, from 0x94/0x98 of the context) at
+| 0x144 and prompts "Verification>" (state 5).  Otherwise message 741.
+func ef2c lock_password_entered_body
+eol ef3e input cancelled?
+eol ef5a msg 741
+eol ef7c "Verification> "
+
+func ef9e lock_verification_entered
+note ef9e
+| Password input routine for state 5: if the input matches the lock
+| password, the port is locked: message 019, 0x128 bit 5, prompt
+| "Unlock Password>" (state 6).  Otherwise message 742.
+func efaa lock_verification_entered_body
+eol efe8 msg 742: verification failed
+eol eff8 msg 019: port n locked
+eol f012 port locked
+eol f01c "Unlock Password> "
+
+func f034 unlock_password_entered
+note f034
+| Password input routine for state 6: unlocks the port (0x128 bit 5)
+| if the input matches the lock password, else prompts again.
+func f040 unlock_password_entered_body
+
+func f0a8 parse_text_argument
+note f0a8
+| Parser action: collects the text argument at a6 (up to CR; a quoted
+| string ends at the closing quote unless d1 bit 6) into cmd_string,
+| and its first 16 characters into cmd_token.  A quote not followed by
+| CR or a space is a syntax error (message 701).
+func f0b4 parse_text_argument_body
+eol f0ea quote?
+eol f11c msg 701: syntax
+
+func f128 logout_port
+note f128
+| Logs out the port cmd_port.  Saves all registers and calls the body.
+func f134 logout_port_body
+note f134
+| For a session management port (0xce) without d1 bit 1, ends the
+| session management session (message 032 and sub_01dd4a).  Otherwise
+| marks the port to be reset (0x118, 0x124, 0x12f bits), counts it
+| down, and reports message 020 ("Logged out port n") to the port when
+| needed, then resets its contexts (port_reset_contexts).
+eol f168 msg 032
+eol f252 msg 020: logged out
+func f27a logout_message_done
+note f27a
+| Continuation of the message 032 output: frees the message buffer and
+| calls sub_01dd4a.
+func f286 logout_message_done_body
+func f2b6 logout_message_done2
+note f2b6
+| Continuation of the message 020 output: frees the buffer and resets
+| the port's contexts.
+func f2c2 logout_message_done2_body
+func f2ca port_reset_contexts
+note f2ca
+| Sets the port's input routine to 0x107d4 and each of its 8 contexts
+| (0xf2(a4)...) to state 4 (0x128) with 0x12e bit 2; 0xcd = 1, 0x12b = 2.
+
+func f306 cmd_logout
+note f306
+| LOGOUT [PORT list].  Logs out the user's own port, or each port of
+| cmd_port_mask (other ports need privilege).
+func f312 cmd_logout_body
+
+func f36c parse_needs_privilege
+note f36c
+| Parser action: sets cmd_flags bit 7 (privilege required) if the port
+| is not privileged (0x12d bit 0).
+func f378 parse_needs_privilege_body
+
+func f396 port_is_privileged
+note f396
+| Argument: 4(a5) = port block.  Z set if the port is privileged
+| (0x12d bit 0); otherwise, if 0x12 bit 2 is set, reports message 704.
+func f3a2 port_is_privileged_body
+func f3cc port_needs_privilege
+note f3cc
+| Argument: 4(a5) = port block.  Carry set if the port is not
+| privileged and its 0x12 bit 2 is set.
+func f3d8 port_needs_privilege_body
+
+func f3f8 cmd_zero_all
+note f3f8
+| ZERO COUNTERS ALL: zeroes the counters of all the ports, the server
+| (Ethernet) and all the nodes (needs privilege).
+func f404 cmd_zero_all_body
+eol f446 time zeroed
+
+func f452 cmd_zero_ports
+note f452
+| ZERO COUNTERS PORT list: zeroes the counters of each port in
+| cmd_port_mask.
+func f45e cmd_zero_ports_body
+func f496 port_zero_counters
+note f496
+| Clears the counters of the port a2 (0x13c-0x153 and 0x348).
+
+func f4b4 cmd_zero_node
+note f4b4
+| ZERO COUNTERS NODE name: zeroes the counters (0x64 of the node block,
+| 14 longs) of the node named cmd_string.
+func f4c0 cmd_zero_node_body
+
+func f4f6 cmd_zero_server
+note f4f6
+| ZERO COUNTERS SERVER (needs privilege): zeroes the Ethernet counters
+| and the server counters at 0xaec-0xb17 and 0xb34-0xb47.
+func f502 cmd_zero_server_body
+
+func f546 find_node
+note f546
+| Finds the node named cmd_string (at most 16 characters) in
+| lat_node_list.  Returns d0 = 1 and a0 = the node block, or d0 = 0xf7
+| after message 710 (node not known).  A node not available to the
+| port (0x5a bit, unless node state 5) needs privilege.
+func f552 find_node_body
+eol f5c4 msg 710: node not known
+
+func f5e4 message_report
+note f5e4
+| Prints the message a1 (message_print) unless an error has already
+| been reported for this command (cmd_error_flags bit 4).
+
+func f5f4 port_flush_output
+note f5f4
+| Calls sub_012768(a0) (port output, no data).
+
+func f610 port_write
+note f610
+| Writes d3 bytes from a1 to the port a0 (sub_012768).
+
+func f632 buffer_free
+note f632
+| Frees the buffer a0 to the pool at 0x54700 (sub_0050f0).
+
+func f656 buffer_alloc
+note f656
+| Allocates a buffer of d7 bytes from the pool at 0x54700
+| (sub_00501a).  When none is available, reports "Insufficient
+| resources" (the text at 0x30a00) once and returns carry set.
+eol f690 "Local -719- Insufficient resources"
+
+data f6be f6c0 word
+eol f6be rts, unreferenced
+
+func f6c0 error_keyword
+note f6c0
+| Parser action: message 702 (keyword cmd_token not known or
+| ambiguous).
+func f6cc error_keyword_body
+
+func f6e8 check_remote_console
+note f6e8
+| Z set if the port a0 is port 9 (the remote console?); then reports
+| message 734.
+
+func f702 error_value
+note f702
+| Message 703: value cmd_token invalid or out of range.
+func f70e error_value_body
+
+func f724 check_privilege
+note f724
+| If cmd_flags (d1) bit 7 is set (privilege required and not held),
+| reports message 704.  Returns Z clear in that case.
+
+func f73e port_privilege_needed
+note f73e
+| Argument: 4(a5) = port block.  Carry set if the port's 0x12 bit 7 is
+| set and privilege is required (check_privilege).
+func f74a port_privilege_needed_body
+
+func f766 parse_node_name
+note f766
+| Parser action: copies cmd_string to cmd_node_name.
+func f76e parse_dest_name
+note f76e
+| Parser action: copies cmd_string to cmd_dest_name.
+func f776 parse_name_ff3
+note f776
+| Parser action: copies cmd_string to 0xff3.
+func f77e parse_service_name
+note f77e
+| Parser action: copies cmd_string to cmd_service_name.
+func f790 copy_cmd_string
+note f790
+| Copies the counted cmd_string (at most 16 characters, else message
+| 703) to (a0).
+
+func f7b2 message_print
+note f7b2
+| Prints the message a1 to the user's port (4(a5)) with the arguments
+| in msg_args (sub_01be16).
+
+func f7da message_print_nl
+note f7da
+| As message_print, through sub_01be0e.
+
+func f802 message_print_indirect
+note f802
+| Prints the message whose address is at (a1)+.
+
+func f82a message_print_port
+note f82a
+| Prints the message a1 to the port a4 with the arguments in msg_args.
+
+func f850 parse_port_number
+note f850
+| Parser action: cmd_port = cmd_number, which must be 1-8 (else
+| message 703).
+
+func f86e parse_port_self
+note f86e
+| Parser action: cmd_error_flags bit 5, cmd_port = 1, then the
+| privilege check.
+func f87a parse_port_self_body
+func f898 parse_port_self_nocheck
+note f898
+| Parser action: cmd_error_flags bit 5, cmd_port = 1.
+func f8ac parse_port_list_end
+note f8ac
+| Parser action: as parse_port_self, with the privilege check only if
+| the list names a port other than the user's.
+func f8b8 parse_port_list_end_body
+
+func f8ec parse_port_list_item
+note f8ec
+| Parser action: adds port cmd_number (1-8) to cmd_port_mask; after
+| "-" (cmd_flags bit 13) adds the range from cmd_range_start.
+func f8f8 parse_port_list_item_body
+eol f91a range?
+
+func f970 queue_remove_entry
+note f970
+| Removes the queue entry number d3 (sub_007cb8); d1 = 0 if found?
+
+func f98c cmd_backwards
+note f98c
+| BACKWARDS: resumes the previous active session of the port.
+func f998 cmd_backwards_body
+note f998
+| Finds, going down from the current session (wrapping), the next
+| session that is running; resumes it (resume_session) or, when there
+| is no other one, reports message 102 and resumes the current session.
+| Message 770 for a session management port, 712 without sessions.
+eol fa08 no other session
+
+func fa1a cmd_connect
+note fa1a
+| CONNECT [service] [NODE node] [DESTINATION port] and the like.
+func fa26 cmd_connect_body
+note fa26
+| Checks that the port may start a session (message 721 without
+| sessions allowed, 713, 722 when 0x8d3 is set, 718 at the port's (0x4c
+| bits 0-3) or the server's (0x88e) session limit), allocates a
+| session block (130 bytes; when resources are short a 90-byte block
+| from pool 0x30b00), fills in the service, node and destination names
+| (from the arguments, or the port's preferred/dedicated service at
+| 0x16/0x26/0x37) and the session options (0x11c9-0x11cc), and starts
+| the connection (sub_00a976).  Reports message 101 when other
+| sessions are active.
+eol fa70 msg 721
+eol fa9e msg 713
+eol fab0 msg 722
+eol fac4 port session limit
+eol faca msg 718: session limit reached
+eol fadc server session limit
+eol fae6 session block size
+eol fafa pool for the session block
+eol fb12 a smaller block from pool 0x30b00
+eol fb56 msg 714: service not defined
+eol fc1a start the connection
+eol fc3e msg 101: other sessions active
+func fc8a copy_counted
+note fc8a
+| Copies the counted string at (a6) to (a4).  copy_counted_len copies
+| d0+1 bytes.
+func fc8e copy_counted_len
+
+func fc96 parse_node_default
+note fc96
+| Parser action: sets cmd_flags bit 0 (NODE given) with the name at
+| 0x812 in cmd_node_name.
+func fca2 parse_node_default_body
+
+func fcca cmd_disconnect
+note fcca
+| DISCONNECT [PORT n] [SESSION n | ALL].
+func fcd6 cmd_disconnect_body
+note fcd6
+| Disconnects all the sessions of the port (with ALL, cmd_flags bit 9;
+| message 014) or the session given (cmd_number, 1-8) or the current
+| session.  Messages 721, 712 (no sessions) and 717 (session not
+| active).
+eol fd86 disconnect all
+eol fd94 msg 014: all sessions disconnected
+eol fdca disconnect one session
+
+func fdfe cmd_forwards
+note fdfe
+| FORWARDS: resumes the next active session of the port.
+func fe0a cmd_forwards_body
+note fe0a
+| As cmd_backwards_body, going up from the current session.
+
+func fe92 cmd_resume
+note fe92
+| RESUME [SESSION n].
+func fe9e cmd_resume_body
+note fe9e
+| Resumes the session given (cmd_number, 1-8) or the current one;
+| message 717 if it is not active.  With verification (0x14 bit 5)
+| reports message 012 (session resumed).
+eol ff8e msg 012: session resumed
+
+func ffb0 service_password_entered
+note ffb0
+| Password input routine (the table at 0x1b5aa): passes the password
+| typed for a service (0x94/0x98 of the context; at most 16
+| characters) to the session (0x33 of the session block, 0xff when
+| cancelled or too long) and continues the connection (sub_00a976).
+func ffbc service_password_entered_body
+
+# ----------------------------------------------------------------------
+# Messages in the shared data region used by this region.
+
+label 1ea53 msg_012
+data 1ea53 1ea6f byte
+label 1ead3 msg_013
+data 1ead3 1eafc byte
+label 1eafc msg_014
+data 1eafc 1eb1a byte
+label 1ebb8 msg_019
+data 1ebb8 1ebcf byte
+label 1ebcf msg_020
+data 1ebcf 1ebf3 byte
+label 1ec24 msg_032
+data 1ec24 1ec49 byte
+label 1ec49 msg_101
+data 1ec49 1ec68 byte
+label 1ec68 msg_102
+data 1ec68 1ec86 byte
+label 1ec86 msg_111
+data 1ec86 1ecb0 byte
+label 1ecb0 msg_111_line
+data 1ecb0 1ecc7 byte
+label 1ef4a msg_501_indent
+data 1ef4a 1ef4e byte
+label 1ef4e msg_501
+data 1ef4e 1ef68 byte
+label 1efd5 msg_514
+data 1efd5 1f011 byte
+label 1f055 msg_disabled
+data 1f055 1f067 byte
+label 1f067 str_lock
+data 1f067 1f06c byte
+label 1f06c str_broadcast
+data 1f06c 1f076 byte
+label 1f076 msg_701
+data 1f076 1f08b byte
+label 1f08b msg_702
+data 1f08b 1f0af byte
+label 1f0af msg_703
+data 1f0af 1f0cb byte
+label 1f0cb msg_704
+data 1f0cb 1f0d9 byte
+label 1f0d9 msg_705
+data 1f0d9 1f0f3 byte
+label 1f0f3 msg_704_b
+data 1f0f3 1f101 byte
+label 1f14f msg_710
+data 1f14f 1f160 byte
+label 1f160 msg_711
+data 1f160 1f171 byte
+label 1f171 msg_712
+data 1f171 1f182 byte
+label 1f182 msg_713
+data 1f182 1f198 byte
+label 1f198 msg_714
+data 1f198 1f1bc byte
+label 1f1bc msg_715
+data 1f1bc 1f1e2 byte
+label 1f1e2 msg_716
+data 1f1e2 1f1fe byte
+label 1f1fe msg_717
+data 1f1fe 1f214 byte
+label 1f214 msg_718
+data 1f214 1f227 byte
+label 1f227 msg_719
+data 1f227 1f256 byte
+label 1f256 msg_721
+data 1f256 1f272 byte
+label 1f272 msg_722
+data 1f272 1f281 byte
+label 1f281 msg_724
+data 1f281 1f29b byte
+label 1f29b msg_725
+data 1f29b 1f2b7 byte
+label 1f2b7 msg_726
+data 1f2b7 1f2d3 byte
+label 1f306 msg_730
+data 1f306 1f33c byte
+label 1f12b msg_709
+data 1f12b 1f14f byte
+label 1f3a0 msg_734
+data 1f3a0 1f3c0 byte
+label 1f3c0 msg_735
+data 1f3c0 1f3ed byte
+label 1f406 msg_741
+data 1f406 1f414 byte
+label 1f414 msg_742
+data 1f414 1f42a byte
+label 1f4d7 msg_770
+data 1f4d7 1f4f2 byte
+label 1f557 msg_prefix_local
+data 1f557 1f562 byte
+label 1f57b prompt_lock_password
+data 1f57b 1f58d byte
+label 1f58d prompt_verification
+data 1f58d 1f59e byte
+label 1f59e prompt_unlock_password
+data 1f59e 1f5b2 byte
+label 1f5bb str_clear_screen
+data 1f5bb 1f5c4 byte
+
+# Additional comments in the LAT routines.
+eol c918 unlink from the circuit's sessions
+eol c932 one session fewer
+eol c94c schedule the circuit (event 11)
+eol c992 session state 0x48, reason 0x49
+eol c9de retried or requeued?
+eol c75e schedule the circuit (event 11)
+eol c62e next session slot
+eol c5f2 session table 0xd2(a4)
+eol c65c session table 0xd2(a4), index from 1
+eol c3bc session table 0xd2(a4), index from 1
+eol cce6 cancel all the session's timers
+eol cdc8 free
+eol cdf8 free the session buffer
+eol ce1a free the session block
+eol ce1e port access?
+eol cf5a circuit index
+eol cf62 lat_circuit_table entry
+eol cf78 unlink from lat_circuit_list
+eol cffe free
+eol d01c free the circuit block
+eol cfd8 another circuit on this node?
+eol c09c copy length byte and text
+eol ccbc node becomes unused?
+eol cbe0 node 0x62 bit of slot 0x44(a3)
+eol cc34 requeue the request?
+eol cc56 node state 3
+eol cc64 node state 7

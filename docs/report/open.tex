@@ -1,0 +1,21 @@
+% open.tex - chapter: open questions
+
+\chapter{Open Questions}
+\label{ch:open}
+
+\begin{itemize}
+\item The internal register map of the DC7053B modem gate array, and how its change interrupts
+  are cleared: no documentation of the chip is known, so this rests on how the firmware uses it.
+\item Whether the DUART counter/timers interrupt once per preset count, as the firmware's 100
+  ticks per second imply, and so the exact watchdog period.
+\item What \sig{LOG\_PRES\_L} on DUART2 \sig{IP5} is for; on DEC423 builds it is wired from port
+  1's ring indicator line through W22.
+\item What the NVRAM block at byte offset \code{0x7d8} holds.
+\item The meanings of some fields: SYSTEM~ID fields \code{0x6b}, \code{0x70} and \code{0x12c},
+  some server parameter bytes, and several TD/SMP session management codes.
+\item Several apparent bugs in the boot ROM (two SYSTEM~ID length fields, the 802.2 control
+  codes, the BOOT verification bypass at a fixed address) should be confirmed on a running unit.
+\item Nothing here has been checked against a real DECserver~200.  The firmware has run in the
+  simulator on a real network (Chapter~\ref{ch:simulator}), which confirms the MOP load and the
+  LAT operation; a capture of a real unit's load would confirm the remaining details.
+\end{itemize}

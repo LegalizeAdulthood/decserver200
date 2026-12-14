@@ -1,0 +1,99 @@
+% decserver200-design-report.tex - the DECserver 200: its design and its firmware
+%
+% Copyright (c) 2026 Large Scale Systems Museum
+% By Dave McGuire <mcguire@lssmuseum.org>
+%
+% Built by "make report" (pdflatex, three passes, in docs/).  The chapters
+% are in docs/report/.
+
+\documentclass[11pt,letterpaper,twoside,openany]{book}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{mathpazo}
+\usepackage[scaled=0.86]{beramono}
+\usepackage{microtype}
+\usepackage[margin=2.6cm,bindingoffset=0.6cm]{geometry}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{tcolorbox}
+\usepackage{listings}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black]{hyperref}
+
+\definecolor{accent}{RGB}{28,60,120}
+
+\input{version.tex}
+
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,keepspaces=true,
+  frame=none,xleftmargin=2em}
+
+\newcommand{\sig}[1]{\textsf{\small #1}}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\newtcolorbox{note}{colback=blue!4!white,colframe=accent,left=6pt,right=6pt,top=4pt,bottom=4pt,title=Note,fonttitle=\bfseries\small}
+\newtcolorbox{caution}{colback=red!4!white,colframe=red!60!black,left=6pt,right=6pt,top=4pt,bottom=4pt,title=Caution,fonttitle=\bfseries\small}
+
+\titleformat{\chapter}[display]{\normalfont\huge\bfseries\color{accent}}{\chaptertitlename\ \thechapter}{14pt}{\Huge}
+\titleformat{\section}{\normalfont\Large\bfseries\color{accent}}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\normalfont\large\bfseries}{\thesubsection}{0.8em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[LE]{\small\textsc{\leftmark}}
+\fancyhead[RO]{\small\textsc{\rightmark}}
+\fancyfoot[LE,RO]{\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+
+\setlength{\parskip}{0.4em}
+\setlength{\parindent}{0pt}
+\setlist{itemsep=0.2em,topsep=0.3em}
+\setlength{\emergencystretch}{1.5em}
+
+\title{The DECserver 200}
+\author{Dave McGuire}
+
+\begin{document}
+
+\frontmatter
+\begin{titlepage}
+\centering
+\vspace*{4cm}
+{\Huge\bfseries\color{accent} The DECserver 200}\\[0.4cm]
+{\LARGE Its Design and Its Firmware, Reconstructed}\\[1.2cm]
+{\Large Technical Report}\\[0.6cm]
+{\large Version \dsversion}\\
+\vfill
+{\large Large Scale Systems Museum}\\[0.2cm]
+By Dave McGuire\\[1.5cm]
+{\small Copyright \copyright\ 2026 Large Scale Systems Museum. Distributed under the BSD license.}
+\end{titlepage}
+
+\tableofcontents
+
+\mainmatter
+
+\input{report/introduction}
+\input{report/hardware}
+\input{report/bootrom}
+\input{report/mop}
+\input{report/system}
+\input{report/lat}
+\input{report/ports}
+\input{report/commands}
+\input{report/parameters}
+\input{report/poseidon}
+\input{report/method}
+\input{report/sdk}
+\input{report/simulator}
+\input{report/open}
+\input{report/credits}
+
+\end{document}

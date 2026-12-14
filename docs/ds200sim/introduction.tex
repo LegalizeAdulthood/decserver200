@@ -1,0 +1,79 @@
+% introduction.tex - ds200sim manual: what the simulator is
+
+\chapter{Introduction}
+\label{ch:introduction}
+
+\code{ds200sim} simulates the main board of a Digital Equipment Corporation DECserver~200
+Ethernet terminal server well enough to run the unit's original firmware unmodified: the boot
+ROM (273E5/272E5, version BL18) and, loaded over the simulated Ethernet, the system image
+PR0801ENG.SYS (``DECserver 200 Terminal Server V3.3A (BL40)'').  The boot ROM runs its self
+tests, asks the network for its system image with the Maintenance Operation Protocol (MOP),
+loads it, and the system image comes up to its \code{Local>} prompt, where the local commands
+(SHOW SERVER, SHOW PORT, HELP and the others) work.  Programs built with the project's software
+development kit run in the simulator in the same way, so they can be tried before they go near
+a real unit.
+
+The simulator is a command line program.  Its eight serial ports can be connected to the
+terminal it runs in, to TCP ports, to pseudo-terminals it creates, to simulated loopback
+connectors, or to a serial device on the host.  Its Ethernet can be left unconnected, connected
+to a MOP load host built into the simulator, or, on Linux, connected to a real LAN.
+
+This manual is for someone who wants to run the simulator: how to build it, what every option
+does, how to connect its ports and its network, and how to use it to test firmware and
+programs.  It does not describe the DECserver~200's hardware or firmware; those are the subject
+of the project's design report, \code{docs/decserver200-design-report.pdf}, whose chapter ``The
+Simulator as Evidence'' also explains what the simulator taught about the hardware.
+
+\section{What has been tested}
+
+The documentation of this project claims only what has been tried.  The simulator has been
+used in these ways:
+
+\begin{itemize}
+\item \textbf{On its own}, on Linux: all the boot ROM's self tests pass, in normal and in
+  manufacturing mode; each injected fault draws the boot ROM's own report of that fault
+  (Table~\ref{tab:faults}); the boot
+  ROM loads PR0801ENG.SYS from the built-in load host, and the system image reaches
+  \code{Local>} on the terminal, on TCP ports and on pseudo-terminals, with two users logged in
+  at once; the SDK's example programs run.  \code{make test} repeats these checks
+  (Section~\ref{sec:make-test}).
+\item \textbf{On MacOS X} on Apple silicon: the whole project builds, the sources reproduce the
+  original images, and all of \code{make test}'s checks pass.  On a real LAN, through the Mac's
+  Wi-Fi interface (Section~\ref{sec:wireless}), the unit was loaded by \code{mopd}, received the
+  LAT service announcements, and served a LAT session to a VAX running Ultrix-32 V4.5.
+\item \textbf{On a real LAN} (December 2026, with \opt{network eth:NAME} as root and
+  \opt{realtime}): the boot ROM's self tests passed with the LAN's traffic present; the unit
+  was loaded with PR0801ENG.SYS by \code{mopd}, and by an Itanium system running OpenVMS V8.4
+  (LANACP); the system image received the hosts' LAT service announcements; and LAT sessions
+  worked to a PDP-11 running RSX-11M-PLUS V4.6, a VAX running Ultrix-32 V4.5 and the OpenVMS
+  system.  The OpenVMS system loaded the unit through a wireless interface, with the unit
+  given that interface's own Ethernet address (Section~\ref{sec:wireless}).
+\end{itemize}
+
+Some parts have not yet been tried, and are marked where they are described: the TAP network
+backend has not been run against a real network; the serial device backend has been tested
+only with pseudo-terminals standing in for the device; and on MacOS X the \code{eth:} backend
+has been tried only through a wireless interface.
+
+\section{Platforms}
+\label{sec:platforms}
+
+The simulator is built and used on Linux, and has been built and tested on MacOS X on Apple
+silicon.  It is written in C for a POSIX system and needs nothing beyond the C library and the
+math library.  Of the two real-network backends, \opt{network tap:NAME} uses a Linux TAP
+interface and is available on Linux only.  \opt{network eth:NAME} uses a raw packet socket on
+Linux and a BPF device on MacOS X.  Where a backend is
+not available, the simulator reports that it is not supported and stops.
+
+\section{Conventions}
+
+Commands are shown as they are typed at a shell prompt, from the top of the project tree:
+
+\begin{lstlisting}
+build/ds200sim --network mop --nvram ds200.nvram
+\end{lstlisting}
+
+Commands that must be run as root are shown with a \code{\#} prompt.  ``Simulated time'' is the
+time the simulated board experiences, counted from power-up by the simulated 10~MHz clock;
+``wall-clock time'' is real time.  The two differ unless \opt{realtime} is given
+(Section~\ref{sec:speed}).

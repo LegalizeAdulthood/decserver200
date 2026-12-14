@@ -1,0 +1,1458 @@
+#
+#  bootrom-b.ann - annotations for the boot ROM, 0x1830f6-0x1858e0: memory
+#  helpers, interrupt handlers, NVRAM defaults, the boot main program, MOP
+#  load/dump, heap and queues
+#
+# Copyright (c) 2026 Large Scale Systems Museum
+# By Dave McGuire <mcguire@lssmuseum.org>
+#
+
+entry 18331c
+entry 18332a
+entry 183338
+entry 183346
+entry 183378
+entry 1833fe
+entry 183404
+entry 18340a
+entry 183410
+entry 183416
+entry 18341c
+entry 183422
+entry 183428
+entry 18346e
+entry 183474
+entry 18347a
+entry 183480
+entry 183486
+entry 18348c
+entry 183492
+entry 184e0a
+entry 184e94
+entry 1848cc
+
+# ----------------------------------------------------------------------
+# RAM variables used by the boot program (0x400-0x7ff is cleared at
+# start).  P below is the parameter block near the top of RAM.
+# ----------------------------------------------------------------------
+equ msg_args 000530 message argument vector for print_message (0x530-0x553)
+equ errmsg_flags 000554 bit 7: error message chain running; bit 6: console timeout
+equ errmsg_phase 000555 error message chain: 0 first, 1 second message of a pair
+equ errmsg_index 000556 error message chain: port/service index
+equ errmsg_state 000557 error message chain: state (index into errmsg_state_table)
+equ param_block_ptr 000558 pointer to the parameter block P (0x3ff00/0x5ff00/0x7ff00)
+equ tick_prescaler 00055c counts 100 ticks to one second
+equ sysid_timer 00055e ticks until the next periodic MOP SYSTEM ID
+equ sysid_interval 000562 SYSTEM ID period in ticks (8-12 minutes, from the station address)
+equ mop_timer 000566 MOP protocol timer, seconds (negative = expired)
+equ console_timeout 000568 ticks allowed for pending console output
+equ console_allowance 00056a ticks allowed per message, from the console speed
+equ dump_attempts 00056c REQUEST DUMP SERVICE attempts
+equ load_attempts 00056d REQUEST PROGRAM attempts (stops counting at 7)
+equ load_flags 00056e bit 0: retry delay running; bit 1: load aborted (916)
+equ boot_state 00056f boot state code, reported in SYSTEM ID field 0x70
+equ rx_buffer_area 000572 receive buffer area, P-0x4400 (0x1800 bytes)
+equ lance_tx_watchdog 000576 ticks since last transmit; LANCE restarted when negative
+equ lance_tx_timer 000578 transmit timeout, ticks
+equ lance_restart_count 00057a LANCE restarts by the main loop
+equ tx_timeout_count 00057b transmit timeouts
+equ tx_retry_count 00057e retransmissions of the current frame
+equ load_number 00057f expected MOP load number
+equ mop_host 000580 Ethernet address of the load/dump host (6 bytes)
+equ boot_flags 000586 load/dump flags, see the note at boot_main
+equ transfer_address 000588 transfer address from PARAMETER LOAD
+equ load_address 00058c load or dump address of the current MOP message
+equ console_ptr 000590 console port structure (0 if none)
+equ console_port 000594 console port number, 0-7 (-1 if none)
+equ tx_header_buffer 000598 14-byte Ethernet header buffer for transmit
+equ mop_length 00059c MOP message length (word, host byte order)
+equ print_sequence 00059e sequence number of the last console message
+equ rx_buffers 0005a2 two receive buffers (0x600 bytes each)
+equ host_name_copy 0005a6 counted host name from PARAMETER LOAD
+equ bad_load_count 0005b7 consecutive MEMORY LOADs with a bad address
+equ hw_rev_string 0005b8 hardware revision string ("A.A" or "****")
+equ server_params 0005be RAM copy of server parameter bytes 2-0x59
+equ server_name 0005c2 counted string, server parameter byte 6 (17 bytes)
+equ server_ident 0005d3 counted string, server parameter byte 0x17 (41 bytes)
+equ load_file_name 00060a counted string, server parameter byte 0x4e (PR0801ENG)
+equ console_param 000614 server parameter byte 0x58: console port 1-8
+equ server_flags 000615 server parameter byte 0x59: bit 1 debugger, bit 2 dump
+equ lance_tx_buffer 000704 LANCE transmit buffer
+equ lance_tx_queue 000708 queue of transmit descriptors waiting for the LANCE
+equ lance_flags 000712 bit 0: LANCE buffers allocated; bit 1: transmit busy
+equ test_uart_blocks 008000 self test: per-channel blocks, 0x20 bytes each
+equ test_count_irq 009900 self test: interrupt counter
+equ test_count_ctr1 009902 self test: DUART1 counter interrupts
+equ test_count_modem1 009906 self test: modem status interrupts, MODEM_DCD
+equ test_count_modem0 009908 self test: modem status interrupts, MODEM_DSR
+equ test_count_modem2 00990a self test: modem status interrupts, MODEM_RI
+equ test_count_modem3 00990c self test: modem status interrupts, MODEM_SMI
+equ test_count_ipcr 00990e self test: DUART input port change interrupts
+equ test_lance_block 00a000 self test: LANCE test control block
+
+# ----------------------------------------------------------------------
+# Memory test and self-test helpers
+# ----------------------------------------------------------------------
+func 18310a ram_march_test
+note 18310a
+| A March-type RAM test, run without a stack.  a1 is the first address and
+| d5 the number of 16-bit words; the routine returns with "jmp (a6)".  It
+| clears the area, then makes ascending and descending passes that read
+| each word and write all ones or all zeros (and read-write-write passes
+| of both kinds), and repeats the sequence starting from all ones.  d4
+| collects the OR of every word that should read zero and d3 the AND of
+| every word that should read all ones.  Returns d1 = the failing bits
+| (d4 | ~d3) and d0 = 1 if any bit failed, else 0, with the condition
+| codes set from d0.  Uses d0-d6, a0, a2.
+eol 18310a d6 = number of longs
+eol 183114 a2 = end of the area
+eol 183116 d0 = zeros
+eol 183118 d1 = ones
+eol 18311a d3 = AND of words expected to be ones
+eol 18311c d4 = OR of words expected to be zero
+eol 183122 fill with zeros
+eol 18312c up: read 0, write 1
+eol 183138 down: read 1
+eol 183142 up: read 1, write 0
+eol 18314e down: read 0
+eol 183158 down: read 0, write 1
+eol 183164 up: read 1
+eol 18316e down: read 1, write 0
+eol 18317a up: read 0
+eol 183184 up: read 0, write 1, write 0
+eol 183192 down: read 0
+eol 18319c down: read 0, write 1, write 0
+eol 1831aa up: read 0
+eol 1831b4 fill with ones
+eol 1831be up: read 1, write 0, write 1
+eol 1831cc down: read 1
+eol 1831d6 down: read 1, write 0, write 1
+eol 1831e4 up: read 1
+eol 1831ea bits that failed to read as ones
+eol 1831f0 d1 = failing bits
+eol 183200 return through a6
+
+func 183202 ctrl_modem_reset
+note 183202
+| Sets the modem control lines to a known state.  Called with the a6
+| argument list ((a6) the caller's a6, 4(a6) a flag).  Clears bit 4 of the
+| CONFIG_LATCH shadow in d7, which asserts TST_MOD_H: the modem gate array
+| enters its test mode and the CTS inputs read the RTS outputs (internal
+| loopback).  If the flag is nonzero, it sets bit 4 again (normal
+| operation, for testing with external loopback connectors) when d7 bit
+| 30 is set (manufacturing mode), or when d7 bit 29 (restart) is set and
+| bit 1 of P+0x3e is set.  Then, at IPL 5, writes the latch, clears the
+| latched modem status by reading MODEM_DSR, MODEM_DCD, MODEM_RI and
+| MODEM_SMI twice each, drops all outputs of MODEM_DTR and MODEM_DSRS, and
+| reads the status again.  Returns d0 = 0.
+func 18320e ctrl_modem_reset_body
+eol 18320e CONFIG_LATCH bit 4 off: TST_MOD_H (loopback)
+eol 183212 flag argument
+eol 183218 d7 bit 30
+eol 183224 d7 bit 29: restart
+eol 18322a d1 = parameter block address
+eol 183230 P+0x3e bit 1
+eol 18323e IPL 5
+eol 183250 read twice to clear the latched change
+eol 18325c all modem outputs off
+eol 18327a restore the interrupt level
+
+func 183280 test_status_none
+note 183280
+| Returns d1 = 0xff and d0 = 0.  The self tests call it for a mask of
+| channels to exclude; 0xff probably means "none excluded" (?).
+
+# ----------------------------------------------------------------------
+# Interrupt handlers used during the self tests
+# ----------------------------------------------------------------------
+func 18328a irq_test_counter
+note 18328a
+| Self-test interrupt handler (installed at 0x1dc and 0x15c): reads the
+| start-counter registers of DUART0 and DUART1, reads 0x81 longs from
+| address 0 (a DRAM refresh, as in dram_refresh_irq), and counts the interrupt in
+| test_count_irq.
+eol 1832a2 read 0x81 longs from 0: DRAM refresh
+func 1832b4 dram_refresh_irq
+note 1832b4
+| The DRAM refresh interrupt: REFRESH_TIM, vector 0x77 at 0x1dc, from
+| the DUART0 counter/timer.  The board has no refresh hardware: the
+| handler restarts the timer and reads 0x101 consecutive words from
+| address 0, which strobes all 256 DRAM rows (the row address is A1-A8).
+| Installed by the self tests, the boot program and the bugcheck code.
+eol 1832be clear the trace bit
+func 1832d6 irq_test_ctr1
+note 1832d6
+| Self-test handler for the DUART1 counter interrupt (vector 0x15c):
+| reads DUART1's start-counter register and counts in test_count_ctr1.
+func 1832ec irq_test_unexpected
+note 1832ec
+| Installed at vector 0x1fc (127) during the self tests: an interrupt
+| that should not happen.  Clears CONFIG_LATCH (to 4) and its shadow; if
+| bit 31 of sp is set, resets DUART0's output port configuration; then
+| reports self-test failure code 0x71 through L180316.
+eol 1832ec CONFIG_LATCH = 4
+eol 1832f8 sp bit 31 set?
+eol 183302 DUART0 OPCR = 0x30
+eol 183310 failure code 0x71
+func 18331c irq_test_modem1
+note 18331c
+| Self-test handlers for the four modem status interrupts (vectors 0x180,
+| 0x184, 0x188 and 0x190): each counts the interrupt and reads its modem
+| status register, which clears it.
+eol 183322 read clears the interrupt
+func 18332a irq_test_modem0
+func 183338 irq_test_modem2
+func 183346 irq_test_modem3
+func 183354 irq_test_ipcr
+note 183354
+| Self-test handler at vector 0x18c (99): reads the input port change
+| register of all four DUARTs (clearing their change interrupts) and
+| counts in test_count_ipcr.
+eol 183360 base+8: IPCR
+func 183378 irq_test_vec127
+note 183378
+| Installed at vector 0x1fc (127) by the test at 0x181328: counts the
+| interrupt in test_count_irq.
+func 183380 irq_test_lance
+note 183380
+| Self-test LANCE interrupt handler (vector 0x17c).  test_lance_block+4
+| holds the LANCE register address.  Reads CSR0 and writes it back to
+| clear the interrupt bits, then records in the block: +0x5c error flags
+| (1: INEA was clear, 2: INTR was clear, 4: ERR without a cause, else the
+| BABL/CERR/MISS/MERR bits 0x7800), +0x58 IDON count, +0x4c RINT count,
+| +0x50 TINT count.
+eol 18338e RAP = 0: CSR0
+eol 18339c write back: clear the interrupt bits
+eol 1833a0 CSR0 bit 6: INEA
+eol 1833ae CSR0 bit 7: INTR
+eol 1833bc CSR0 bit 15: ERR
+eol 1833c4 BABL CERR MISS MERR
+eol 1833da CSR0 bit 8: IDON
+eol 1833e4 CSR0 bit 10: RINT
+eol 1833ee CSR0 bit 9: TINT
+
+func 1833fe irq_test_tx0
+note 1833fe
+| Self-test transmit interrupt handlers for serial channels 0-7 (vectors
+| 0x120-0x13c), 6 bytes each: each puts its channel number in d0 and
+| joins irq_test_tx_common.
+label 183404 irq_test_tx1
+label 18340a irq_test_tx2
+label 183410 irq_test_tx3
+label 183416 irq_test_tx4
+label 18341c irq_test_tx5
+label 183422 irq_test_tx6
+label 183428 irq_test_tx7
+label 18342c irq_test_tx_common
+note 18342c
+| The channel's test block is at test_uart_blocks + 0x20 * channel: +0
+| the channel's register base (MRx), +4 the transmit buffer, +8 the
+| receive buffer, +0xc the configuration record, +0x10 the byte count,
+| +0x14 the transmit index, +0x18 the receive index.  Sends the next byte,
+| or disables the transmitter when all have been sent.
+eol 18343a a1 = channel registers
+eol 183448 CR: disable transmitter
+eol 183454 TB: send the next byte
+func 183468 irq_test_rx0
+note 183468
+| Self-test receive interrupt handlers for serial channels 0-7 (vectors
+| 0x1a0-0x1bc), 6 bytes each, joining irq_test_rx_common.
+label 18346e irq_test_rx1
+label 183474 irq_test_rx2
+label 18347a irq_test_rx3
+label 183480 irq_test_rx4
+label 183486 irq_test_rx5
+label 18348c irq_test_rx6
+label 183492 irq_test_rx7
+label 183496 irq_test_rx_common
+note 183496
+| Stores the status register in the odd byte and the received character
+| in the even byte of the next receive buffer word.  A ^S (0x13) instead
+| enters the ROM debugger (sub_186940) on that port.  When the count is
+| reached it disables the receiver; a character beyond the count is an
+| error: it sets the channel's bit in d6 (when d7 bit 30 is clear) or,
+| when d7 bit 27 is set, reports failure code 0x72 with d1 = channel.
+eol 1834b2 SR: status into the odd byte
+eol 1834b8 RB: the character
+eol 1834bc ^S: enter the debugger
+eol 1834c2 d3 = port number from the address
+eol 1834e0 store the character
+eol 1834ee count reached
+eol 183500 too many characters: flag the channel
+eol 18350a failure code 0x72
+eol 18351c CR: disable receiver
+
+note 18352a
+| The bus error vector.  The word at address 8 (the bus error vector in
+| RAM) doubles as a marker: "vect" means jump to the address in location
+| 4 (if nonzero and even), "pup " means a power-up restart (L18011c), and
+| "dump" (written by boot_main) means a bugcheck with a dump.  Otherwise
+| the registers are saved at 0x200 and the parameter block's +0x74 is
+| checked for "dump" too.  Without either marker it restarts if DUART2
+| IP4 is set, and otherwise reports failure 0x74 (sp negative) or 0x73.
+eol 18352a CONFIG_LATCH = 0
+eol 183532 DUART3: set OP2
+eol 18353a "vect"
+eol 183552 restore the latch from d7
+eol 18355a "pup "
+eol 18356a save all registers at 0x200
+eol 183570 "dump"
+eol 18357a get the parameter block address in d1
+eol 183588 P+0x74 = "dump"?
+eol 183592 bugcheck with dump
+eol 183598 DUART2 IP4
+eol 1835a8 failure code 0x74
+eol 1835ac failure code 0x73
+func 1835be selftest_unexpected_exception
+note 1835be
+| The handler for the other exception vectors during the self tests:
+| reports failure code 0x70 with d1 = SR.
+
+# ----------------------------------------------------------------------
+# Self-test data
+# ----------------------------------------------------------------------
+data 1835d6 1835ea long
+label 1835d6 ram_addr_test_list
+note 1835d6
+| RAM address-line test: five addresses that the test at 0x180648
+| clears and checks.
+data 1835ea 1835f6 word
+label 1835ea ram_data_patterns
+eol 1835ea count, then the patterns
+data 1835f6 183636 long
+label 1835f6 crc32_nibble_table
+note 1835f6
+| CRC-32 table for four bits at a time (polynomial 0xedb88320), used for
+| the ROM checksum (0x180782) and by sub_183034.
+data 183636 183646 byte
+label 183636 bit_mask_table
+eol 183636 pairs: bit number, mask
+data 183646 183652 byte
+label 183646 enet_test_frame_a
+eol 183646 broadcast address, then test bytes
+data 183652 183658 byte
+label 183652 enet_test_addr
+data 183658 1836a0 byte
+label 183658 enet_test_frame_b
+data 1836a0 1836b4 word
+label 1836a0 duart_test_counts
+note 1836a0
+| Word table used by the test at 0x182a5e (one value per DUART test
+| configuration; probably expected timing counts).
+data 1836b4 1836b9 byte
+label 1836b4 duart_test_cfg_a
+note 1836b4
+| Serial channel test configurations for sub_182bfa: records of five
+| bytes (mode register 1, mode register 2, clock select, command, output
+| port configuration ?); some lists hold several records.
+data 1836b9 1836bd byte
+label 1836b9 duart_test_cfg_b
+data 1836bd 1836be byte
+label 1836bd duart_test_cfg_c
+data 1836be 1836d7 byte
+label 1836be duart_test_cfg_list
+data 1836d7 1836dc byte
+label 1836d7 duart_test_cfg_d
+data 1836dc 1836e6 byte
+label 1836dc duart_test_cfg_e
+data 1836e6 1836eb byte
+label 1836e6 duart_test_cfg_f
+data 1836eb 183704 byte
+label 1836eb duart_test_cfg_speeds
+data 183704 18370a byte
+label 183704 duart_test_flags
+
+# ----------------------------------------------------------------------
+# Factory default NVRAM contents
+# ----------------------------------------------------------------------
+data 1837be 1837c0 byte
+note 1837be
+| Factory default server parameters (0xa5 bytes, NVRAM offset 0).  Byte
+| numbers below are within the block; bytes 2-0x59 are copied to RAM
+| at server_params by init_boot_ram.  The checksum byte (0xa4) is 0
+| here, so it is probably computed when the defaults are applied.
+eol 1837be bytes 0-1
+data 1837c0 1837c4 byte
+label 1837c0 nvram_default_server_params
+eol 1837c0 server number (2-3), server type (4-5)
+data 1837c4 1837d5 byte
+eol 1837c4 byte 6: counted string, 17 bytes (server name?)
+data 1837d5 1837fe byte
+eol 1837d5 byte 0x17: counted string, 41 bytes (identification?)
+data 1837fe 183805 byte
+eol 1837fe byte 0x40: "SYSTEM" (privileged password?)
+data 183805 18380c byte
+eol 183805 byte 0x47: "ACCESS" (login password?)
+data 18380c 183816 byte
+eol 18380c byte 0x4e: load file name, MOP software ID
+data 183816 183817 byte
+eol 183816 byte 0x58: console port (1-8)
+data 183817 183818 byte
+eol 183817 byte 0x59: flags; bit 1 debugger, bit 2 dump
+data 183818 183841 byte
+eol 183818 bytes 0x5a-0x82
+data 183841 183849 byte
+eol 183841 byte 0x83: maintenance password, 8 bytes
+data 183849 183862 byte
+eol 183849 bytes 0x8b-0xa3
+data 183862 183863 byte
+eol 183862 byte 0xa4: checksum
+data 183863 18386b byte
+label 183863 nvram_default_port
+note 183863
+| Factory default port parameters (0x8c bytes, NVRAM offset 0x178 for
+| port 0, 0x118 apart).  Bytes 0-7 are copied to the console structure by
+| console_init: byte 0 is the clock select code (0xbb: 9600 baud), byte 1
+| the character format (bits 2-3 parity, bit 4 eight bits, bit 5 two stop
+| bits).  The rest holds counted strings padded with spaces; the last
+| byte is the checksum.
+eol 183863 bytes 0-7: speed, format, ...
+data 18386b 1838ee byte
+data 1838ee 1838ef byte
+eol 1838ee checksum
+data 1838ef 183935 byte
+label 1838ef nvram_default_zero
+note 1838ef
+| All-zero defaults (0x46 bytes), used for the hardware revision area,
+| the service blocks and the block at NVRAM offset 0xfb0.
+data 183935 183936 byte
+eol 183935 padding
+
+# ----------------------------------------------------------------------
+# The boot main program
+# ----------------------------------------------------------------------
+func 183936 boot_main
+note 183936
+| The boot program, entered after the self tests.  It clears RAM
+| 0x400-0x10b3, selects the parameter block P from the memory size
+| straps (DUART2 IP6 low: 0x5ff00; else DUART1 IP6 low: 0x7ff00; else
+| 0x3ff00), loads d7/d6 from P+0x4a/P+0x4e, initializes the RAM data,
+| vectors and timers (init_boot_ram), writes the "dump" marker to P+0x74
+| and to address 8, starts the network (net_init) unless d7 bit 16
+| (transceiver loopback error) is set, and prints message 901 for a
+| DECserver (DUART1 IP4 set) or a DECrouter.  If d6 or d7 holds errors,
+| the messages 920-944 are printed by the chain in print_done_callback.
+|
+| With d7 bit 16 set (no network) it waits 30, 30, 240, 240 or 960
+| seconds (by the retry count in P+0xfa, printing 951 for the longer
+| delays) and restarts.  Otherwise it sends a MOP SYSTEM ID and starts
+| the load (mop_load_start).
+|
+| boot_flags (0x586): bit 0 ^P typed on the console, bit 1 load complete,
+| bit 2 restart pending (or dump complete), bit 3 dump started, bit 5
+| console output idle, bit 6 dump mode, bit 7 load attempt ended.
+eol 18393e clear 0x400-0x10b3
+eol 183944 DUART2 IP6: 384 KB
+eol 18395a DUART1 IP6: 512 KB
+eol 183970 else 256 KB
+eol 183980 d7 = self-test flags
+eol 183984 d6 = NVRAM status
+eol 183988 P+0x36 bit 7 off: not a bugcheck
+eol 183992 "dump" marker in P+0x74
+eol 18399a and at address 8
+eol 1839a2 d7 bit 16: transceiver loopback error
+eol 1839ac boot_state = 0x10: initializing
+eol 1839ba %A: "\n\rLocal -"
+eol 1839c8 station address bytes as longs
+eol 1839d4 %L: ROM version "BL18"
+eol 1839da %A: hardware revision string
+eol 1839e0 DUART1 IP4: DECserver or DECrouter
+eol 1839ec 901 Initializing DECrouter
+eol 183a06 901 Initializing DECserver
+eol 183a1c d7 bit 18 off
+eol 183a2a start the error message chain
+eol 183a3c wait at IPL 0
+eol 183a44 restart DUART2's counter (watchdog?)
+eol 183a4a until the chain ends
+eol 183a54 or the console times out
+eol 183a60 no network?
+eol 183a68 load ended, restart pending
+eol 183a80 retry count in P+0xfa
+eol 183a8a count up to 4
+eol 183a8e retry_delay_nonet
+eol 183a9a mop_timer = delay in seconds
+eol 183aa0 more than a minute: print 951
+eol 183aa8 d4 = minutes
+eol 183ac8 951 DECrouter will retry
+eol 183ae2 951 DECserver will retry
+eol 183af8 wait for the timer, then restart
+eol 183b02 clear the retry count
+eol 183b06 start the SYSTEM ID timer
+eol 183b12 short delay by the station address
+eol 183b28 send a SYSTEM ID (multicast)
+data 183b34 183b40 word
+label 183b34 bugcheck_stub_a
+note 183b34
+| Templates of the exception stubs that init_boot_ram builds in RAM, one
+| per vector; the second word is replaced with the vector number N.
+| This one is "move.w #N,-(sp); clr.l -(sp); jmp bugcheck".
+data 183b40 183b4e word
+label 183b40 bugcheck_stub_b
+note 183b40
+| For bus and address errors: "move.w #N,6(sp); tst.w (sp)+; jmp
+| bugcheck".  It replaces the instruction register word of the 68000
+| group 0 frame with N and drops the status word, leaving the access
+| address as the bugcheck value.
+
+func 183b4e init_boot_ram
+note 183b4e
+| Initializes the boot program's RAM, at IPL 5 (all registers saved):
+|  - exception stubs at P-0x1f00 (the initial stack top): vectors 2-12
+|    report their own number to the bugcheck code, vectors 13-126 report
+|    12 and the spurious interrupt (0x60) reports 13; then the vectors in
+|    boot_vector_table (tick, LANCE, dummy, 0x1fc);
+|  - DUART2's counter/timer (preset 0x15b8, restarted by the wait loops,
+|    the watchdog, clocked by the DUART0 timer output) and DUART1's
+|    (preset 0x47e0, the 100 Hz tick);
+|  - clears the heap P-0x1e40..P, RAM 0x400-0x72f (keeping 0x558) and
+|    the receive buffer area P-0x4400 (0x1800 bytes);
+|  - copies server parameter bytes 2-0x59 from the NVRAM (or from the
+|    defaults if d6 bit 0, server checksum error) to server_params;
+|  - builds the hardware revision string from NVRAM 0x80173/0x80175
+|    (letters A-Z, repeated past 26), or "****" if d6 bit 2;
+|  - disables the receivers and transmitters of all eight channels and
+|    sets up the console (console_init);
+|  - clears P+0..0x47 and stores at P+0x80 the low words of ROM entry
+|    points for the system image (0x186986 debugger, 0x1853ea bugcheck,
+|    0x18011c restart, bugcheck, bugcheck), at P+0x9e the low words of
+|    the server and port default blocks, at P+0xea the ROM version;
+|  - computes the SYSTEM ID period sysid_interval = 4 * (15000 + r/10)
+|    ticks, r from station address bytes 4-5 (about 8-12 minutes), also
+|    stored at P+0xf2.
+func 183b62 init_boot_ram_body
+eol 183b62 vector 2
+eol 183b66 stubs at P-0x1f00
+eol 183b72 two groups
+eol 183b74 d2 = vector number
+eol 183b76 first group: 2 stubs (vectors 2-3)
+eol 183b82 vector -> stub
+eol 183b84 opcode word
+eol 183b86 the vector number
+eol 183b96 second group: 10 stubs (vectors 4-13)
+eol 183ba2 IPL 7
+eol 183baa back to vector 13
+eol 183bb0 back to the stub for vector 12
+eol 183bb6 vectors 13-126
+eol 183bc4 spurious interrupt: stub 13
+eol 183bc8 boot_vector_table
+eol 183be4 DUART2
+eol 183bea CTUR = 0x15
+eol 183bf0 CTLR = 0xb8
+eol 183bf6 ACR = 0x41: timer, IP2 clock
+eol 183bfc OPCR = 4: OP3 = timer output
+eol 183c02 start counter
+eol 183c06 DUART1
+eol 183c0c CTUR = 0x47
+eol 183c12 CTLR = 0xe0: about 100 Hz from 1.8432 MHz
+eol 183c28 clear the heap, P-0x1e40..P
+eol 183c40 keep param_block_ptr
+eol 183c4a clear 0x400-0x72f
+eol 183c5c receive buffer area
+eol 183c66 P-0x4400
+eol 183c78 0x58 bytes
+eol 183c86 NVRAM server byte 2
+eol 183c8c d6 bit 0: server checksum error
+eol 183c94 use the defaults
+eol 183ca8 d6 bit 2: hardware revision error
+eol 183cae "****"
+eol 183cb6 NVRAM hardware revision bytes
+eol 183cc0 d1 = value / 26
+eol 183cce 'A' + value % 26
+eol 183cd2 repeated d1+1 times
+eol 183cda '.'
+eol 183ce2 drop the last '.'
+eol 183ce8 console port 1-8
+eol 183cf6 channel CRs
+eol 183cfe CR: disable receiver and transmitter
+eol 183d1e console_init(console port, d6)
+eol 183d28 tick_prescaler = 100
+eol 183d30 print_sequence = 0
+eol 183d3c console clock select code
+eol 183d4c console_allowance
+eol 183d5a clear P+0..0x47
+eol 183d6c 0x186986: ROM debugger entry
+eol 183d70 0x1853ea: bugcheck
+eol 183d74 0x18011c: restart
+eol 183d84 0x1837be: server defaults
+eol 183d88 0x183863: port defaults
+eol 183d8c P+0xea: ROM version string
+eol 183da2 station address byte 4
+eol 183da8 byte 5 (high)
+eol 183db4 * 381 + 1
+eol 183dbc sign and magnitude
+eol 183dc8 / 10
+eol 183dcc + 15000
+eol 183dd4 * 4 ticks
+eol 183de2 P+0xf2
+data 183de8 183e00 struct:w,c
+label 183de8 boot_vector_table
+note 183de8
+| Vectors set by init_boot_ram: vector address, handler.
+eol 183de8 vector 87: 100 Hz tick (DUART1)
+eol 183dee vector 95: LANCE
+eol 183df4 vector 119: dummy
+eol 183dfa vector 127: bugcheck 0x100
+data 183e00 183e20 word
+label 183e00 console_time_table
+note 183e00
+| Ticks allowed per console message, indexed by the console's clock
+| select code (0-15): slower speeds get more time.
+
+func 183e20 net_init
+note 183e20
+| Starts the network: allocates the 40-byte (0x28) area whose address
+| goes to tx_header_buffer and a 0xc00-byte area holding two receive
+| buffers (rx_buffers = area + 0x12), then falls into lance_restart.
+| Bugchecks with code 0x15 if the heap is exhausted.
+eol 183e3a bugcheck 0x15: out of memory
+eol 183e8a skip the block header
+func 183e96 lance_restart
+note 183e96
+| (Re)starts the LANCE at IPL 3: sub_1861bc builds the initialization
+| block and rings, sub_1863b0 hands the five receive buffers (two at
+| rx_buffers, three at rx_buffer_area, 0x600 bytes apart) to the receive
+| ring, then sub_186316 initializes and starts the chip at IPL 2.  If a
+| transmission was in progress, its descriptor (and every descriptor in
+| lance_tx_queue) is freed, and the frame is restarted with the first
+| queued descriptor.
+func 183ea2 lance_restart_body
+eol 183eaa build the init block and rings
+eol 183eb2 two buffers, then three
+eol 183ec4 give the buffer to the LANCE
+eol 183eea init and start the LANCE
+eol 183eee transmit busy?
+eol 183efa descriptor of the frame in progress
+eol 183f0e free its data segment too?
+eol 183f3e next queued descriptor
+eol 183f66 transmit it
+
+label 183f70 mop_load_start
+note 183f70
+| Starts (or restarts) a load: sends a MOP REQUEST PROGRAM to the
+| dump/load multicast address AB-00-00-01-00-00 (or to the host in P+0x68
+| if P+0x48 bit 7 is set) and prints 902, except on the first attempt
+| after a BOOT message that named the host.  boot_state becomes 0x11 on
+| the first attempt and 0x15 on retries.
+eol 183f72 AB-00-00-01-00-00
+eol 183f88 boot_state 0x11: requesting program
+eol 183f98 boot_state 0x15: retrying
+eol 183fa0 seventh attempt or later?
+eol 183fb6 P+0x48 bit 7: host named by BOOT
+eol 183fc8 902 Waiting for image load
+label 183fde boot_wait_loop
+note 183fde
+| The main wait loop, at IPL 0.  The work happens in the receive and
+| timer interrupts; the loop checks the stack, restarts DUART2's counter
+| and acts on the flags:
+|  - load complete (boot_flags bit 1): start the image;
+|  - ^P typed after a failed attempt (bits 0 and 7): restart;
+|  - restart pending (bit 2): restart when mop_timer expires;
+|  - load aborted (load_flags bit 1): wait forever;
+|  - retry delay (load_flags bit 0): mop_load_start when mop_timer
+|    expires;
+|  - lance_tx_watchdog expired: restart the LANCE;
+|  - mop_timer expired: message 912, then the retry delay (0, 0, 210, 0,
+|    210, 0, 930, 930, ... seconds by load_attempts, with 951).
+eol 183fe6 the stack must be at P-0x1f00
+eol 183ff6 bugcheck 0x21: stack error
+eol 18400e restart DUART2's counter (watchdog?)
+eol 184014 load complete?
+eol 184020 ^P typed
+eol 18402a after a failed attempt
+eol 18403a clear the retry count
+eol 184042 restart pending?
+eol 18404e load aborted: wait forever
+eol 18405a retry delay running?
+eol 184066 no transmit for 2 s
+eol 18406e restart the LANCE
+eol 184084 MOP timer expired?
+eol 18408e attempt ended
+eol 18409a boot_state 0x14: load timeout
+eol 1840a4 912 Load failure, timeout
+eol 1840ba third attempt or later
+eol 1840c4 no self-test errors?
+eol 1840e0 CONFIG_LATCH = 0x4e
+eol 1840ee DUART3 OPCR: OP3 = timer output
+eol 1840f8 CONFIG_LATCH = 0x4d
+eol 184100 forget the host
+eol 184106 retry_delay_load
+eol 184116 delay by load_attempts
+eol 184126 round to minutes
+eol 184140 951 DECrouter will retry
+eol 18415a 951 DECserver will retry
+eol 184170 retry delay running
+eol 18417c wait for the timer
+eol 18418c P+0x3e bit 0, P+0x3c = 1: restart reason
+eol 184198 restart
+eol 18419c wait for the delay
+label 1841b2 start_image
+eol 1841b2 let the console output finish
+eol 1841b6 LANCE CSR0 = STOP
+eol 1841c6 boot_state 0x13: starting image
+eol 1841ce server flag: enter the debugger first
+eol 1841e2 enter the ROM debugger
+eol 1841e6 jump to the transfer address
+data 1841ee 1841fc word
+label 1841ee retry_delay_load
+note 1841ee
+| Seconds to wait before the next REQUEST PROGRAM, by load_attempts
+| (1-7).
+data 1841fc 184206 word
+label 1841fc retry_delay_nonet
+note 1841fc
+| Seconds to wait before restarting when the network failed its test,
+| by the retry count in P+0xfa (0-4).
+
+# ----------------------------------------------------------------------
+# Received frame dispatch
+# ----------------------------------------------------------------------
+func 184206 net_receive
+note 184206
+| Handles a received frame (called from the LANCE receive interrupt):
+| 4(a5) is the frame, 8(a5) its length after the Ethernet header
+| (including the CRC).  The LANCE driver has already dropped multicast
+| frames and frames not addressed to this station.  IEEE 802.3 frames
+| (length field <= 1500) go to llc_xid_test; type 0x6001 (MOP dump/load)
+| codes 1-6 and 0x14 go through mop_dispatch_table; type 0x9000 to
+| mop_loopback; type 0x6002 (remote console) code 6 to mop_boot and code
+| 5 with a zero second byte (REQUEST ID) to mop_send_system_id.  The
+| handlers see the same a5 argument list.  The buffer is then given back
+| to the receive ring.
+func 184212 net_receive_body
+eol 184216 type/length field
+eol 18421a 802.3 length
+eol 184226 MOP dump/load
+eol 18422e MOP code
+eol 184232 0 (MEMORY LOAD WITH TRANSFER ADDRESS) ignored
+eol 18423c PARAMETER LOAD WITH TRANSFER ADDRESS
+eol 184246 loopback
+eol 184250 MOP remote console
+eol 184256 REQUEST ID, reserved byte 0
+eol 18425e BOOT
+eol 18427a call the handler
+eol 18428a return the buffer to the ring
+jtab 184294 8 l
+label 184294 mop_dispatch_table
+eol 184294 1: DUMP COMPLETE
+eol 184298 2: MEMORY LOAD
+eol 18429c 3: ASSISTANCE VOLUNTEER
+eol 1842a0 4: REQUEST MEMORY DUMP
+eol 1842a4 5, 0x14: PARAMETER LOAD
+eol 1842a8 6: BOOT
+eol 1842ac loopback (0x9000)
+eol 1842b0 REQUEST ID (0x6002)
+
+func 1842b4 llc_xid_test
+note 1842b4
+| Answers IEEE 802.2 XID and TEST commands sent to the null SAP (DSAP 0).
+| The control byte is compared with the codes in reversed bit order
+| (0xc7 TEST, 0xf5 XID, either with bit 3 as poll/final), so standard
+| 0xe3/0xaf commands do not match; probably a bug.  An XID is answered
+| with the information 0x81 0x80 0x00 (the standard 0x81 0x01 0x00 with
+| the class byte also bit-reversed), a TEST by echoing its data.  The
+| reply goes to the sender as an 802.3 frame (length instead of type).
+func 1842c0 llc_xid_test_body
+eol 1842c2 DSAP must be 0
+eol 1842cc control (reversed bits) TEST?
+eol 1842da control (reversed bits) XID?
+eol 1842ea reply to the sender
+eol 184302 a3 = descriptor segment 1
+eol 184306 segment 1: the 14-byte header
+eol 184310 802.3 length = 6
+eol 18432c segment 2: allocated data
+eol 184330 two segments
+eol 18433a XID format 0x81
+eol 18433e class (bit-reversed 0x01)
+eol 184342 window 0
+eol 18436c length of the TEST frame
+eol 184370 802.3 length
+eol 184376 TEST data
+eol 18439e copy the TEST data
+eol 1843aa free segment 2 after sending
+eol 1843bc transmit
+eol 1843d2 free the descriptor
+func 1843dc llc_put_header
+note 1843dc
+| Writes an LLC header at a0: DSAP = the request's SSAP, SSAP = 0,
+| control = the request's control byte.
+
+# ----------------------------------------------------------------------
+# MOP dump/load handlers
+# ----------------------------------------------------------------------
+func 1843ea mop_assistance_volunteer
+note 1843ea
+| MOP ASSISTANCE VOLUNTEER (code 3).  Accepted only while no host is
+| known (mop_host zero).  In dump mode it records the sender as the host
+| and sends a REQUEST DUMP SERVICE to it.  Otherwise it records the
+| sender in mop_host and P+0x68, resets load_number to 0, prints "903-
+| Loading from host ..." and sends a REQUEST PROGRAM to the host.
+func 1843f6 mop_assistance_volunteer_body
+eol 1843fc host already known: ignore
+eol 184406 the sender's address
+eol 18440a dump mode?
+eol 184414 the host (first 4 bytes)
+eol 184422 REQUEST DUMP SERVICE to the host
+eol 184432 P+0x68: load host
+eol 184438 attempt in progress
+eol 184444 "903- "
+eol 18444a "Loading from"
+eol 184460 REQUEST PROGRAM to the host
+func 18446a mop_set_host
+note 18446a
+| Copies the 6-byte address at a0 to (a1) and (a2), resets load_number,
+| and returns a1 = a2 = the copy at a1 and a0 = msg_args+4.
+func 184486 print_host_message
+note 184486
+| Stores the 6 bytes at a1 as message arguments (one per long, from a0)
+| and prints '%3A host "%2H-...-%2H"' (903 or 906, with the prefix and
+| the text in the two preceding arguments).
+eol 184494 '%3A host "..."'
+
+func 1844ac mop_memory_load
+note 1844ac
+| MOP MEMORY LOAD (code 2): length (2 bytes, little-endian) at +0xe, code
+| +0x10, load number +0x11, load address (4 bytes, little-endian) +0x12,
+| image data from +0x16.  Ignored in dump mode.  A load number of 0
+| restarts the sequence.  A load number other than the expected one is
+| answered with REQUEST MEMORY LOAD (expected number, error 1).  The load
+| address must be even and at least 0x400: the first bad address is
+| answered with error 1, the second in a row aborts with message 916.  A
+| good message is copied to the load address (length - 5 bytes, one more
+| than the data), load_number is incremented and a REQUEST MEMORY LOAD
+| with the next number and error 0 is sent.  boot_state becomes 0x12.
+func 1844b8 mop_memory_load_body
+eol 1844c4 boot_state 0x12: loading
+eol 1844cc error 1 unless all is well
+eol 1844d6 MOP length, little-endian
+eol 1844e2 skip the code
+eol 1844e4 load number
+eol 1844e8 0 restarts the sequence
+eol 1844ee the expected load number?
+eol 1844f8 load address, little-endian
+eol 184508 odd address?
+eol 184510 below 0x400?
+eol 184518 bad address
+eol 184526 first time: ask again
+eol 18452c 916 Invalid image file
+eol 184542 boot_state 0x30: invalid image
+eol 18454a attempt ended
+eol 184552 load aborted
+eol 18455a LANCE CSR0 = STOP
+eol 18457e data length = MOP length - 6
+eol 184580 copy length - 5 bytes
+eol 184586 next load number
+eol 18458c error 0
+func 18458e mop_send_request_load
+note 18458e
+| Sends a MOP REQUEST MEMORY LOAD (code 10) to mop_host: length 3, code,
+| load_number, error d1 (0 = acknowledge, 1 = retransmit), and sets
+| mop_timer to 5 seconds.
+eol 1845a6 MOP length 3, little-endian
+eol 1845aa REQUEST MEMORY LOAD
+eol 1845ae load number
+eol 1845b4 error
+eol 1845b8 one segment
+eol 1845be 21 bytes (padded by the driver)
+eol 1845d8 mop_timer = 5 s
+func 1845e2 mop_build_header
+note 1845e2
+| Allocates a 0x1a-byte transmit descriptor and builds an Ethernet
+| header in tx_header_buffer: destination = the 6 bytes at 4(a5), source
+| = the station address from ENET_PROM, type 0x6001.  Returns a2 = the
+| descriptor and a0 = the end of the header.  Bugcheck 0x24 if out of
+| memory.  The descriptor: +8 flag (free segment 2 after sending), +0xa
+| number of segments, +0xc length and +0xe address of segment 1, +0x12
+| length and +0x14 address of segment 2, +0x18 transmit error flag.
+eol 1845fc bugcheck 0x24: out of memory
+eol 184616 clear the descriptor
+eol 184624 segment 1: the header buffer
+eol 18462c destination
+eol 184630 source: station address
+eol 184640 type: MOP dump/load
+
+func 184646 mop_parameter_load
+note 184646
+| MOP PARAMETER LOAD WITH TRANSFER ADDRESS (code 0x14, also code 5): load
+| number at +0x11, parameters from +0x12 (type, length, value; type 0
+| ends them), then the transfer address (4 bytes, little-endian).
+| Ignored in dump mode.  A wrong load number is answered with REQUEST
+| MEMORY LOAD error 1.  Parameter types 1-5 (target name, target
+| address, host name, host address, host time) are stored in P at the
+| offsets of plt_param_offsets, with their length byte except for type 5;
+| the host name is also copied to host_name_copy (pointer in P+0xf6).
+| An odd transfer address aborts with 916.  Otherwise it stores the
+| transfer address, sets "load complete", increments load_number, prints
+| 904 and acknowledges with REQUEST MEMORY LOAD error 0.
+func 184652 mop_parameter_load_body
+eol 184662 load number
+eol 184670 parameters
+eol 18467c parameter type, 0 ends
+eol 184686 plt_param_offsets
+eol 184690 destination in P
+eol 184694 d0 = length
+eol 184696 type 5: host time
+eol 18469e without the length byte
+eol 1846a2 copy (with the length byte)
+eol 1846b0 P+0xf6 -> host name copy
+eol 1846b4 P+0xc8: host name
+eol 1846ca transfer address, little-endian
+eol 1846d2 odd?
+eol 1846dc 916 Invalid image file
+eol 1846f2 attempt ended
+eol 1846fa load aborted
+eol 184702 boot_state 0x30: invalid image
+eol 18470a LANCE CSR0 = STOP
+eol 18471c load complete
+eol 18472c 904 Image load complete
+eol 184742 error 0
+eol 184746 error 1: wrong load number
+data 184762 184776 long
+label 184762 plt_param_offsets
+eol 184762 offsets in P of parameter types 1-5
+
+func 184776 mop_request_dump
+note 184776
+| MOP REQUEST MEMORY DUMP (code 4): address (4 bytes, little-endian) at
+| +0x11, count (2 bytes, little-endian) at +0x15.  Only in dump mode.  On
+| the first request it records the sender as the dump host (mop_host and
+| P+0x6e), sets boot_state 0x22 and prints "906- Dumping to host ...".
+| It answers with MEMORY DUMP DATA (code 14): length count+5, code, the
+| address, then the memory itself as the second transmit segment, sent
+| straight from the requested address (no range check).  mop_timer = 30.
+func 184782 mop_request_dump_body
+eol 18478e the request
+eol 184798 P+0x6e: dump host
+eol 18479e first request?
+eol 1847a8 boot_state 0x22: dumping
+eol 1847b6 the sender
+eol 1847be "906- "
+eol 1847c4 "Dumping to"
+eol 1847da header to the dump host
+eol 1847e8 count, little-endian
+eol 1847fa d1 = count
+eol 184800 MOP length = count + 5
+eol 184812 MEMORY DUMP DATA
+eol 184818 address (also kept in load_address)
+eol 184828 two segments
+eol 18482c segment 1: header, length, code, address
+eol 184832 segment 2: count bytes
+eol 184834 from the requested address
+eol 18484e mop_timer = 30 s
+func 184858 mop_dump_complete
+note 184858
+| MOP DUMP COMPLETE (code 1), also a BOOT from the dump host during a
+| dump.  In dump mode: sets boot_flags bit 2 (ends the dump wait), P+0x48
+| bit 6 (dump done), boot_state 0x23, and prints 907.
+eol 184862 dump finished
+eol 184870 P+0x48 bit 6: dump done
+eol 184876 boot_state 0x23: dump complete
+eol 184880 907 Image dump complete
+
+func 184898 mop_boot
+note 184898
+| MOP BOOT (code 6, on 0x6001 or 0x6002).  During a dump, a BOOT from
+| the dump host counts as DUMP COMPLETE.  Otherwise, unless the NVRAM
+| status at 0x5ff00+0x4e has bit 0 set (the address is fixed, not taken
+| from param_block_ptr), the 8-byte verification at +0x11 must match the
+| maintenance password at NVRAM offset 0x106 (stored in reverse order;
+| all zero = no password).  If bit 0 of the control byte (+0x1a) is set
+| (boot from the requesting system), the sender's address is saved in
+| P+0x68 and P+0x48 bit 7 set, so that the next load asks that host.
+| Then the server restarts (L18011c).
+func 1848a4 mop_boot_body
+eol 1848ae compare the sender with the dump host
+eol 1848c6 treat as DUMP COMPLETE
+label 1848cc mop_boot_unused
+note 1848cc
+| Unreachable code (it follows an unconditional branch): a check of the
+| frame type 0x6002 and DUART1 IP4.
+eol 1848e4 fixed address, even on 256/512 KB
+eol 1848ee NVRAM status bit 0: skip the check
+eol 1848fa NVRAM offset 0x106: password
+eol 184904 all zero?
+eol 184914 verification, from the last byte
+eol 18491c must match
+eol 18492a control byte
+eol 18492e bit 0: boot from the requester
+eol 18493a P+0x48 bit 7: host named
+eol 184944 P+0x68: host address
+eol 184952 restart
+
+# ----------------------------------------------------------------------
+# MOP messages sent
+# ----------------------------------------------------------------------
+func 184958 mop_send_system_id
+note 184958
+| Sends a MOP SYSTEM ID (remote console protocol 0x6002, code 7).  With
+| 4(a5) = a REQUEST ID frame it goes to the requester with its receipt
+| number (+0x12); with 4(a5) = 0 it goes to the remote console multicast
+| address AB-00-00-02-00-00 with receipt number 0 (at start-up and every
+| sysid_interval ticks).  The fields come from sysid_template, the
+| station address, P+0x4a (8 bytes: d7 and d6), the ROM version, the
+| server parameters, the hardware revision and boot_state; see the
+| summary.  The length field written counts itself too (2 more than the
+| bytes that follow it).
+func 184964 mop_send_system_id_body
+eol 18496e reply to the requester
+eol 184972 receipt number
+eol 184978 AB-00-00-02-00-00
+eol 184994 type: remote console
+eol 18499a a4 = the source address in the header
+eol 1849a0 0x74-byte message buffer
+eol 1849c4 out of memory: drop it
+eol 1849d2 SYSTEM ID
+eol 1849d6 reserved
+eol 1849d8 receipt number
+eol 1849e0 version, functions, hardware address
+eol 1849e4 the station address
+eol 1849ec 0x64 comm. device, 0x65 diagnostic status
+eol 1849f6 P+0x4a: d7, d6 (8 bytes)
+eol 184a04 0x66 ROM version number
+eol 184a0e P+0xea: ROM version, counted
+eol 184a1e 0x68 server number
+eol 184a22 server parameter bytes 2-3
+eol 184a34 0x69 server name, 0x6a location
+eol 184a3a at most 17 characters
+eol 184a4e then the second string
+eol 184a58 type 0x6b
+eol 184a5a hardware revision byte
+eol 184a60 type 0x70
+eol 184a62 boot state
+eol 184a68 types 300, 400, 401
+eol 184a6a length including the length field
+eol 184a78 two segments
+eol 184a7c segment 1: header
+eol 184a82 segment 2: the message
+eol 184a86 free segment 2 after sending
+func 184aa2 sysid_copy_chunk
+note 184aa2
+| Copies the next chunk of sysid_template to a0: a count byte n, then
+| n+1 bytes.
+data 184aae 184abd byte
+data 184abd 184ac5 byte
+data 184ac5 184ac8 byte
+data 184ac8 184acc byte
+data 184acc 184acf byte
+data 184acf 184ad2 byte
+data 184ad2 184ad6 byte
+data 184ad6 184ada byte
+data 184ada 184adb byte
+label 184aae sysid_template
+note 184aae
+| SYSTEM ID information, in chunks (count n, then n+1 bytes) that
+| mop_send_system_id copies between its variable parts.  Fields are
+| type (2 bytes, little-endian), length, value: 1 version 3.0.0, 2
+| functions 0x0001 (loop), 7 hardware address (6 bytes follow), 0x64
+| value 0x21, 0x65 length 4 (8 bytes follow), 0x66 (counted ROM version
+| follows), 0x68 length 2, 0x69 and 0x6a (counted strings follow), 0x6b
+| length 1, 0x70 length 1, then the last chunk: 300 (0x12c) = 2, 400
+| datalink type = 1 (Ethernet), 401 datalink buffer size = 1518.
+eol 184aae version, functions, hardware address
+eol 184abd 0x64 = 0x21, 0x65 length 4
+eol 184ac5 0x66
+eol 184ac8 0x68 length 2
+eol 184acc 0x69
+eol 184acf 0x6a
+eol 184ad2 0x6b length 1
+eol 184ad6 0x70 length 1
+eol 184ada 300 = 2, then 400 and 401
+data 184adb 184adf byte
+eol 184adb 300 (0x12c) length 1 = 2
+data 184adf 184ae3 byte
+label 184adf mop_info_datalink
+eol 184adf 400: datalink type 1 (Ethernet)
+data 184ae3 184ae8 byte
+label 184ae3 mop_info_bufsize
+eol 184ae3 401: datalink buffer size 1518
+data 184ae8 184aea byte
+eol 184ae8 not used
+
+func 184aea mop_loopback
+note 184aea
+| Ethernet loopback (type 0x9000).  The frame holds a skip count (2
+| bytes, little-endian) at +0xe, then at +0x10+skip a function code
+| (2 bytes) and a forward address.  If the skip count is even and the
+| function is FORWARD DATA (2), the skip count is advanced by 8 and the
+| frame (from the skip count to the end, 8(a5) - 4 bytes) is sent to
+| the forward address with type 0x9000.
+func 184af6 mop_loopback_body
+eol 184afa length after the header
+eol 184afe without the CRC
+eol 184b08 odd skip count: ignore
+eol 184b10 skip count, little-endian
+eol 184b1c the function to perform
+eol 184b22 FORWARD DATA?
+eol 184b28 past function and forward address
+eol 184b2e write back, little-endian
+eol 184b48 header to the forward address
+eol 184b50 type: loopback
+eol 184b56 two segments
+eol 184b62 segment 2: the received data
+eol 184b76 transmit
+
+func 184b80 mop_send_request_program
+note 184b80
+| Sends a MOP REQUEST PROGRAM (code 8) to the address at 4(a5).  If
+| P+0x48 bit 7 is set (a BOOT named the host), it goes instead to the
+| host in P+0x68, which becomes mop_host, with messages 902 and "903-
+| Loading from host ...".  The message: length, code 8, device type 1,
+| format version 1, program type 2 (operating system), software ID
+| (the counted load_file_name "PR0801ENG" on a DECserver, DUART1 IP4
+| set; length 0 on a DECrouter), processor 0, then information: 400
+| datalink type 1, 401 buffer size 1518.  mop_timer = 30 seconds.
+func 184b8c mop_send_request_program_body
+eol 184b92 P+0x48 bit 7: host named by BOOT
+eol 184b9c P+0x68: the host
+eol 184bb6 902 Waiting for image load
+eol 184bd8 "903- "
+eol 184bde "Loading from"
+eol 184bfe d1 = bytes in the message
+eol 184c00 a3 = length field
+eol 184c04 code 8, device 1, version 1, type 2
+eol 184c0a DUART1 IP4: DECserver
+eol 184c14 software ID: "PR0801ENG"
+eol 184c28 DECrouter: no software ID
+eol 184c2c processor: system
+eol 184c2e 400 and 401
+eol 184c3c MOP length
+eol 184c3e + header and length field
+eol 184c44 one segment
+eol 184c62 mop_timer = 30 s
+
+func 184c6c mop_dump_main
+note 184c6c
+| Dumps memory to a dump host after a bugcheck (when server_flags bit 2
+| is set).  Starts the network, prints 905, enters dump mode (boot_flags
+| bit 6) and sends REQUEST DUMP SERVICE to the last load host (P+0x68).
+| It then waits; the requests are served by the receive interrupt.  When
+| mop_timer expires it prints 914 and 905 and asks the multicast address
+| AB-00-00-01-00-00 again; after the fourth timeout it gives up
+| (boot_state 0x24, P+0x6e cleared).  Ends with the LANCE stopped and the
+| console output finished.
+eol 184c70 %A: "\n\rLocal -"
+eol 184c7c 905 Waiting for image dump
+eol 184c98 P+0x68: last load host
+eol 184c9e dump mode
+eol 184cc2 restart DUART2's counter (watchdog?)
+eol 184cc8 dump complete?
+eol 184cd4 no transmit for 2 s
+eol 184cdc restart the LANCE
+eol 184cf0 mop_timer expired?
+eol 184cfe four attempts?
+eol 184d0a 914 Dump failure, timeout
+eol 184d22 905 Waiting for image dump
+eol 184d3c AB-00-00-01-00-00
+eol 184d48 914 Dump failure, timeout
+eol 184d5e boot_state 0x24: dump failed
+eol 184d66 leave dump mode
+eol 184d74 clear P+0x6e: dump host
+eol 184d7e LANCE CSR0 = STOP
+eol 184d8e wait for the console output
+func 184d94 mop_send_request_dump
+note 184d94
+| Sends a MOP REQUEST DUMP SERVICE (code 12) to the address at 4(a5):
+| length 13, code 12, device type 1, format version 1, memory size (4
+| bytes, little-endian: P+0x102 written big-endian after a zero byte,
+| which yields 0x40000, 0x60000 or 0x80000), bits 2 (the low byte of
+| P+0x102), and information 401 buffer size 1518.  boot_state 0x21,
+| mop_timer = 30 seconds.
+func 184da0 mop_send_request_dump_body
+eol 184db6 MOP length 13
+eol 184dba code 12, device 1, version 1, 0
+eol 184dc0 memory size, then bits = 2
+eol 184dcc 401: buffer size 1518
+eol 184dd8 one segment
+eol 184dde 29 bytes
+eol 184de4 boot_state 0x21: requesting dump
+eol 184e00 mop_timer = 30 s
+
+# ----------------------------------------------------------------------
+# Interrupts, bugcheck and console messages
+# ----------------------------------------------------------------------
+func 184e0a irq_tick
+note 184e0a
+| The 100 Hz tick (vector 87, DUART1 counter/timer), at IPL 3.  It counts
+| down lance_tx_watchdog and lance_tx_timer (a transmit timeout while the
+| transmitter is busy restarts the LANCE), mop_timer once a second,
+| console_timeout (at zero it sets errmsg_flags bit 6 and boot_flags bit
+| 5, so a stuck console cannot stop the boot), and sysid_timer (at zero
+| it sends a SYSTEM ID to AB-00-00-02-00-00 and reloads it).
+eol 184e12 restart DUART1's counter
+eol 184e26 transmitter busy?
+eol 184e36 restart the LANCE
+eol 184e42 one second
+eol 184e58 console output timed out
+eol 184e60 treat the console as idle
+eol 184e80 periodic SYSTEM ID
+func 184e94 irq_unexpected
+note 184e94
+| Vector 127 (0x1fc) after init_boot_ram: bugcheck with code 0x100.
+func 184eac bugcheck_dump_marker
+note 184eac
+| Reached from vec_bus_error when the "dump" marker is set (a bus error,
+| or another entry through that vector, while the boot program or the
+| system image runs).  Reprograms DUART0's counter (ACR 0x40, preset
+| 0x1bf6, OPCR 4, started),
+| restores the registers saved at 0x200, sets sp = 0x400 and bugchecks
+| with code 0x400.
+eol 184eac vector 119: dummy
+eol 184ec0 read 0x81 longs from 0
+eol 184ecc ACR = 0x40
+eol 184ed2 CTUR = 0x1b
+eol 184ed8 CTLR = 0xf6
+eol 184ede OPCR = 4
+eol 184ee4 start counter
+eol 184ee8 registers saved by vec_bus_error
+eol 184efc bugcheck code 0x400
+
+func 184f0c print_message
+note 184f0c
+| Prints a ROM message on the console: 4(a5) is the format, with the
+| arguments in msg_args.  It queues the output with sub_185e42 (console
+| structure, format, msg_args, the completion routine
+| print_done_callback, a new print_sequence number) at IPL 3, and adds
+| console_allowance to console_timeout.  Without a console it only marks
+| the console idle (boot_flags bit 5).
+func 184f18 print_message_body
+eol 184f20 no console?
+eol 184f28 console idle
+eol 184f32 a new sequence number
+eol 184f68 console timeout running?
+eol 184f88 console busy
+func 184f92 print_done_callback
+note 184f92
+| Called when a message has been written; a0 is the output request.
+| While errmsg_flags bit 7 is set (and bit 6 clear), it prints the next
+| self-test error message (one per call), stepping through the states
+| of errmsg_state_table with errmsg_index and errmsg_phase:
+|  0 port hardware errors, d7 bits 0-7: 922 and 923;
+|  1 transceiver loopback, d7 bit 16: 941, 942, 950;
+|  2 heartbeat, d7 bit 17 if NVRAM byte 0x800b3 bit 0: 943, 944;
+|  3 server parameters, d6 bit 0: 930, 931;
+|  4 hardware revision, d6 bit 2: 932;
+|  5 port parameters, d6 bits 3-10: 920, 921;
+|  6 services, d6 bits 11-20: 935, 936;
+|  7 modem signals, d7 bits 8-15: 924, 925; then the chain ends.
+| Finally, if the request is the last one queued, it marks the console
+| idle, and it frees the request.
+func 184f9e print_done_callback_body
+eol 184f9e chain running?
+eol 184fa8 console timed out: stop
+eol 184fd6 errmsg_state_table
+label 184fe2 errmsg_port_hw
+eol 184fe2 all 8 ports done?
+eol 185002 d7 bit n: port hardware error
+eol 18500e %1D: port number
+eol 185028 922 Port hardware error
+eol 185048 923 Port has been disabled
+label 185056 errmsg_transceiver
+eol 185056 d7 bit 16: loopback error
+eol 185076 941 Transceiver loopback error
+eol 185094 942 Image load not attempted
+eol 1850ae 950 Troubleshooting procedures
+label 1850bc errmsg_heartbeat
+eol 1850bc d7 bit 17: heartbeat error
+eol 1850c2 heartbeat check enabled?
+eol 1850e6 943 Transceiver heartbeat error
+eol 185100 944 Check transceiver type
+label 18510e errmsg_server_params
+eol 18510e d6 bit 0: server checksum
+eol 18512c 930 Server parameters checksum
+eol 185146 931 Factory-set parameters
+label 185154 errmsg_hw_rev
+eol 185154 d6 bit 2: hardware revision
+eol 185168 932 Hardware revision checksum
+label 185176 errmsg_port_params
+eol 18518e d6 bits 3-10: ports
+eol 1851c0 920 Parameter checksum error on port
+eol 1851e0 921 Factory-set parameters on port
+label 1851ee errmsg_services
+eol 1851ee d6 bits 11-20: services
+eol 18520e 935 Service characteristics checksum
+eol 185228 936 Service has been disabled
+label 185236 errmsg_modem
+eol 185246 the chain ends
+eol 185250 d7 bits 8-15: modem errors
+eol 185282 924 Modem signal error on port
+eol 1852a0 925 Port may be used with data leads
+label 1852aa print_done_free
+eol 1852b0 the last message queued?
+eol 1852b6 console idle
+eol 1852ca free the request
+jtab 1852d4 8 l
+label 1852d4 errmsg_state_table
+func 1852f4 errmsg_print
+note 1852f4
+| Prints the message whose format address is in d3.
+
+func 18530a tx_complete
+note 18530a
+| Called by the LANCE driver when a frame has been sent; 4(a5) is its
+| transmit descriptor.  On success, or after an error was retried ten
+| times, the descriptor is freed.  After an error (descriptor +0x18) it
+| retransmits; on the tenth error it prints 915, marks the transmitter
+| idle, restarts the LANCE and frees every queued descriptor.
+func 185316 tx_complete_body
+eol 18531a transmit error?
+eol 185326 count the retry
+eol 185338 915 Transmission failure
+eol 185354 transmitter idle
+eol 185362 free the queued descriptors
+eol 185396 retransmit
+func 1853a0 tx_free
+note 1853a0
+| Frees the transmit descriptor in a0 (and its second segment if the
+| descriptor's flag at +8 is set), resets tx_retry_count and clears the
+| LANCE transmit buffer (0x5e8 bytes).
+
+func 1853ea bugcheck
+note 1853ea
+| The bugcheck ("913 Fatal Bugcheck"), entered by jmp with the stack
+| holding (from the top) a value (long), a 16-bit code, the SR and the
+| PC.  It reselects P, clears the control latch and the modem status,
+| masks the DUART interrupts, stops the LANCE (saving CSR0), clears P
+| except the load host at P+0x68, sets P+0x36 bit 7 (bugcheck: the
+| console is not reset) and runs init_boot_ram.  It stores PC, SP, SR,
+| value and code at P+0x58, +0x5c, +0x60, +0x62, +0x66, sets P+0x48 bit
+| 0, prints 913, and (by server_flags) dumps memory (mop_dump_main) and
+| enters the ROM debugger.  Then it prints 908, computes the checksum of
+| P+0..0xfe into P+0xff, and restarts (L18011c).
+|
+| Codes used by the ROM: 2-13 exceptions, 0x11 LANCE MERR, 0x12 LANCE
+| init timeout, 0x15 out of memory, 0x21 boot stack error, 0x22 queue
+| element not found, 0x23 bad heap free, 0x24 no transmit descriptor,
+| 0x100 vector 127, 0x400 bus error with the dump marker.
+eol 1853f2 select P by memory size
+eol 185428 CONFIG_LATCH = 0
+eol 185430 clear the modem status
+eol 185450 ACR = 0xc0
+eol 185456 IMR = 0: no DUART interrupts
+eol 185464 vector 119: dummy
+eol 185474 save CSR0
+eol 18547a CSR0 = STOP
+eol 18548c keep the load host P+0x68
+eol 1854b0 d7, d6 from P+0x4a, P+0x4e
+eol 1854ba P+0x36 bit 7: bugcheck
+eol 1854c6 skip the saved registers and CSR0
+eol 1854cc a0 = value
+eol 1854ce d0 = code
+eol 1854d0 d1 = SR
+eol 1854d4 P+0x58: bugcheck record
+eol 1854da PC
+eol 1854dc SP
+eol 1854de SR
+eol 1854e0 value
+eol 1854e2 code
+eol 1854ea P+0x48 bit 0: bugcheck
+eol 1854f6 sp = P-0x1f00
+eol 18550e 913 Fatal Bugcheck
+eol 185526 boot_state 0x20: bugcheck
+eol 185532 server flag bit 2: dump
+eol 185540 server flag bit 1: debugger
+eol 18555a 908 Resetting console terminal
+eol 185574 checksum of P+0..0xfe
+eol 185580 into P+0xff
+eol 185582 restart
+func 185588 wait_console_idle
+note 185588
+| Waits at IPL 0 (restarting DUART2's counter) until the console output
+| is finished (boot_flags bit 5), then returns at IPL 3.
+
+# ----------------------------------------------------------------------
+# Heap and queues
+# ----------------------------------------------------------------------
+func 1855aa heap_alloc
+note 1855aa
+| Allocates 4(a5) bytes from the heap at P-0x1e40 (first fit).  Each
+| block starts with a long: the address of the next block, with bit 0
+| set when the block is in use, and a long: the block's size.  Returns
+| a0 = the data area (block + 8) with carry clear, or carry set if no
+| block is large enough.
+eol 1855b0 + header, rounded to even
+eol 1855c4 last block?
+eol 1855ce carry set: no memory
+eol 1855d4 in use?
+eol 1855e2 split the block
+eol 1855f4 mark in use
+eol 1855fa carry clear: success
+func 18560e heap_free
+note 18560e
+| Frees the heap block whose data area is at 4(a5), merging it with a
+| free neighbor on either side.  Bugcheck 0x23 if the block is not found.
+eol 18561e block header
+eol 185626 bugcheck 0x23: not a heap block
+eol 185656 previous block free: merge
+eol 185686 next block free: merge
+func 18569e queue_insert
+note 18569e
+| Appends the element 8(a5) to the queue 4(a5) (head: first, last).
+| Elements are linked by their first long; the second points back.
+func 1856ca queue_remove
+note 1856ca
+| Removes an element from the queue 4(a5): the element 8(a5) when two
+| arguments are given, else the first.  Bugcheck 0x22 if the element is
+| not in the queue.
+eol 1856e0 bugcheck 0x22: not in the queue
+
+data 185720 185726 byte
+label 185720 mop_dump_load_multicast
+eol 185720 AB-00-00-01-00-00
+data 185726 18572c byte
+label 185726 mop_console_multicast
+eol 185726 AB-00-00-02-00-00
+data 18572c 185732 byte
+label 18572c rom_version
+eol 18572c counted "BL18", then 0xff
+
+func 185732 console_init
+note 185732
+| Sets up the heap and the console port.  4(a5) = console port (0-7, or
+| negative for none), 8(a5) = the NVRAM status bits (d6).  It clears
+| the heap at P-0x1e40 and makes it one free block of 0x1704 bytes,
+| installs the 16 serial interrupt vectors of vector_install_table and
+| the two console vectors (the next two entries, offset by 4 * port),
+| allocates the 0x90-byte console structure (console_ptr) and copies
+| bytes 0-7 of the port's parameters (NVRAM, or the defaults if d6 bit
+| port+3 shows a checksum error) to +0xa; +8 is the port number and
+| +0x12 the channel's command register.  Unless a bugcheck is running
+| (P+0x36 bit 7) it programs the channel: resets receiver, transmitter
+| and mode pointer, MR1 from the parity and length bits, MR2 for one or
+| two stop bits, the clock select code, and enables the receiver.  It
+| sets ACR 0xc3 and OPCR 0xf4 on DUARTs 0-2, and DUART3's OPCR to 0xf0
+| (no errors) or 0xf4 (OP3 = timer output, probably to blink an LED).
+func 18573e console_init_body
+eol 18574e clear the heap
+eol 18576a first block, free
+eol 18576e size
+eol 185776 the 16 serial vectors
+eol 185786 two console vectors
+eol 18578e offset by the port
+eol 1857b4 bugcheck 0x15: out of memory
+eol 1857cc console structure
+eol 1857da default port parameters
+eol 1857e6 d6 bit port+3: checksum error
+eol 1857ec NVRAM port 0 parameters
+eol 1857f4 0x118 addresses per port
+eol 185802 bytes 0-7 to +0xa
+eol 18580a +8: port number
+eol 185818 +0x12: the channel's CR
+eol 18582a bugcheck: leave the port alone
+eol 185834 CR: reset receiver
+eol 18583a CR: reset transmitter
+eol 185840 CR: reset MR pointer
+eol 185846 parameter byte 1: format
+eol 18584c bits 2-3: parity
+eol 185852 parity mode table
+eol 18585c bit 4: eight bits
+eol 185864 seven bits
+eol 18586a eight bits
+eol 18586e MR1
+eol 185872 bit 5: two stop bits
+eol 18587a MR2: one stop bit
+eol 185882 MR2: two stop bits
+eol 185888 CSR: speed code
+eol 18588e CR: enable receiver
+eol 18589c ACR = 0xc3
+eol 1858a2 OPCR = 0xf4
+eol 1858cc DUART3 OPCR: OP3 from the register
+eol 1858d6 DUART3 OPCR: OP3 = timer output

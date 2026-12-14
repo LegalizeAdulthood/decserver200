@@ -1,0 +1,1267 @@
+#
+#  pr0801eng-5.ann - annotations for the system image, 0x14000-0x18000: command parser action routines (SET/DEFINE PORT, SERVER, SERVICE, PRIVILEGED) and SHOW/LIST displays (NODES, QUEUE, SESSIONS, USERS, SERVICES)
+#
+# Copyright (c) 2026 Large Scale Systems Museum
+# By Dave McGuire <mcguire@lssmuseum.org>
+#
+
+# ---- code reached only through the parse table (0x163e-0x32ce), the
+# ---- password-state jump table (0x1b59e) and the display tables
+entry 142b6
+entry 14972
+entry 1497a
+entry 14a9c
+entry 15150
+entry 15292
+entry 1529e
+entry 15c2a
+entry 16166
+entry 16212
+entry 16d54
+entry 1712e
+entry 17860
+entry 175de
+entry 17608
+entry 17632
+entry 1764e
+entry 17694
+entry 17ca0
+data 148e8 14972 byte
+data 14a9a 14a9c byte
+data 15d40 15d60 long
+data 1620c 16212 byte
+data 16d34 16d54 ptr
+
+# ---- RAM variables (names of 0xfbc, 0xfc0, 0xfd0, 0x10da and 0x1188 are
+# ---- given in pr0801eng-6.ann)
+equ server_params 80c RAM copy of the NVRAM server block (0xa5 bytes)
+equ server_priv_pw_len 84c Privileged password length (server_params+0x40)
+equ server_priv_pw 84d Privileged password text (server_params+0x41)
+equ server_pw_limit 869 Password limit (server_params+0x5d)
+equ nvram_status 8da the ROM's NVRAM bad-block mask (param block +0x4e); bits 11-20 failed service blocks
+equ node_list 928 Head of the list of known LAT nodes
+equ service_list 930 Head of the list of known services
+equ port_table 950 Pointers to the 8 port structures
+equ queue_list ab8 Head of the connection queue
+equ hw_config c84 bit 3: RS-232 build with modem control (DUART1 IP5, RS232_DEC423)
+equ server_lat_state c86 Pointer to the local node (server) structure
+equ cmd_number 100e Number parsed from the command line (long)
+equ cmd_port_number 100a Port number being processed (long)
+equ cmd_port_mask 1012 Ports named in the command, bit n-1 = port n
+equ cmd_word_len 1014 Length of the word parsed by a TOKEN transition
+equ cmd_word 1015 Text of the word parsed by a TOKEN transition
+equ cmd_string_len 1055 Length of the parsed string/name (counted)
+equ cmd_string 1056 Text of the parsed string/name
+equ cmd_state 111a Command execution flags (word)
+equ cmd_state_lo 111b Low byte of cmd_state
+equ port_list_save 1150 Saved parser registers d4/d6/a4/a6 (16 bytes)
+equ parse_mark 1160 Saved parser position d6/a6 (8 bytes)
+equ define_buffer 1168 Pointer to the record being defined
+equ pw_entry 1170 First password entry, counted (verification)
+equ define_saved 1178 define_buffer saved across a password prompt
+equ svc_port_mask 1148 Authorized ports collected for SET SERVICE
+equ port_list_index 114a Index of the port being processed
+equ port_list_last 114b Highest port number in the list
+equ group_pass 114c Group list pass counter (byte)
+equ group_lists_left 114d Group lists still to be applied (byte)
+equ group_neg_mask 114e Groups lists that were DISABLED (bit/pass)
+equ group_first 116c First group of a range (byte)
+equ saved_cmd_flags 116e cmd_flags saved across a password prompt
+equ define_ports 1184 Ports with a DEFINE PORT write pending
+equ show_alt_ctx fc4 Second display context (outer display)
+equ service_name_buf fd0 Counted service name (fmt_scratch)
+equ node_name_buf fe2 Counted node name (NODE qualifier)
+equ dest_name_buf ff3 Counted destination (DESTINATION qualifier)
+
+# ---- 0x14000-0x14612: SET/DEFINE PORT characteristics
+note 14022
+| Parse action for PREFERRED/DEDICATED [SERVICE] name|NONE [NODE n|NONE]
+| [DESTINATION d|NONE] (parse state 0x1edc..0x1f54).  Works on the
+| characteristics block of the port being changed (sub_015d60/015d8e,
+| offsets below).  cmd_flags: bit 1 DEDICATED (else PREFERRED), bit 8 NONE,
+| bit 2 NODE given, bit 4 NODE NONE, bit 3 DESTINATION given, bit 5
+| DESTINATION NONE.  The service name is taken from service_name_buf,
+| the node from node_name_buf and the destination from dest_name_buf.
+| Byte 7 holds the service flags (bit 0 preferred, bit 1 dedicated,
+| bit 2 ?) and in the high nibble the service name length; the name is at
+| offset 8, the node name (counted) at 0x18, the destination (counted)
+| at 0x29.  Byte 6 bit 7 is set when no dedicated service applies and the
+| port access (offset 0x3a, low 2 bits) is LOCAL or DYNAMIC.
+func 14022 act_port_preferred
+func 1402e act_port_preferred_1
+eol 14036 secure port and not privileged?
+eol 14044 privilege check
+eol 1404e offset 0x3a: access
+eol 14056 0 local, 1 remote, 2 none, 3 dynamic
+eol 1405a offset 7: service flags/name length
+eol 14064 NONE?
+eol 14076 node name length = 0
+eol 1407e destination length = 0
+eol 1409c offset 6 bit 7: no dedicated service
+eol 140a4 counted service name
+eol 140b6 offset 4
+eol 140c0 offset 4 bit 4 set?
+eol 140c6 DEDICATED?
+eol 140cc 770: not allowed with offset 4 bit 4
+eol 140d6 clear dedicated
+eol 140f6 DEFINE, or the port allows it?
+eol 14104 729: cannot be done by a SET
+eol 14108 dedicated (bits 1 and 2)
+eol 14122 copy the name to offsets 8..
+eol 14138 keep the low nibble of byte 7
+eol 1413c name length in the high nibble
+eol 14144 NODE given?
+eol 14150 NODE NONE?
+eol 14178 DESTINATION given?
+eol 14184 DESTINATION NONE?
+note 141ac
+| Parse action for SET PRIVILEGED [OVERRIDE] at the end of the command.
+| Rejects a PORT qualifier or DEFINE (bit 11 or 15 of cmd_flags) with
+| message 701.  Otherwise prints the "Password> " prompt (13 bytes at
+| 0x1f56e) on the port, sets password state 1 in the line structure
+| (offset 0x14b) and sets bit 12 of cmd_flags (no new prompt: the
+| command continues when the password has been typed, in act_priv_password).
+| (4,a5) = the port.
+func 141ac act_set_privileged
+func 141b8 act_set_privileged_1
+eol 141bc line (terminal) structure of the port
+eol 141c6 bit 11: PORT n given
+eol 141ca bit 15: DEFINE
+eol 141d2 701: syntax error
+eol 141d6 "%\n\rPassword> "
+eol 141e2 password state 1: privileged password
+eol 141e8 write the prompt (a0 port, a1, d3 length)
+eol 141ee bit 12: command completes later
+note 141fa
+| Password state 1 (jump table 0x1b59e entry 0): checks the password
+| typed after SET PRIVILEGED.  (4,a5) = the port; the line structure at
+| 0xc4(port) holds the input (length+1 at 0x94, text at 0x98) and the
+| state at 0x14b (bit 7: input aborted).  The comparison with the server
+| privileged password (server_priv_pw) ignores case.  On a match the
+| port becomes privileged (bit 0 of 0x12d(port)).  A mismatch increments
+| the failure count at 0x78(line) and repeats the prompt until the
+| password limit (server_pw_limit) is reached; then the count is reset
+| and the attempt ends (message 741 when aborted, else sub_00f128).
+func 141fa act_priv_password
+func 14206 act_priv_password_1
+eol 14212 bit 7: input aborted
+eol 14220 typed length + 1
+eol 14226 same length as the password?
+eol 14238 failure count + 1
+eol 1423e below the password limit?
+eol 1424a "%\n\rPassword> "
+eol 14256 back to password state 1
+eol 1425a prompt again
+eol 14274 741 (aborted)
+eol 1427e bit 1 of cmd_flags
+eol 14290 typed text
+eol 1429e compare ignoring case
+eol 142ae bit 0 of 0x12d: privileged
+note 142b6
+| Parse action for SET NOPRIVILEGED.  Rejects PORT/DEFINE with message
+| 701, otherwise clears the privileged bit (0x12d bit 0) of the port.
+func 142b6 act_set_noprivileged
+eol 142c2 bit 11 PORT / bit 15 DEFINE
+eol 142ce 701: syntax error
+eol 142d4 clear privileged
+note 142dc
+| Parse action for PARITY NONE|ODD|EVEN|MARK.  Stores the parity bits
+| (cmd_flags bits 2-3: none 0, mark 1, odd 2, even 3) in bits 2-3 of
+| characteristics byte 1 of the port being changed.
+func 142dc act_port_parity
+func 142e8 act_port_parity_1
+eol 142f4 offset 1: parity, stop bits
+eol 142fa parity bits from cmd_flags
+note 1430a
+| Parse action for QUEUING ENABLED|DISABLED: bit 5 of characteristics
+| byte 4 (cleared for DISABLED, cmd_flags bit 14).
+func 1430a act_port_queuing
+func 14316 act_port_queuing_1
+eol 14322 offset 4
+eol 14328 bit 14: DISABLED/NONE
+note 1433e
+| Parse action for SECURITY ENABLED|DISABLED: bit 2 of characteristics
+| byte 4 (privilege required, sub_00f724).
+func 1433e act_port_security
+func 1434a act_port_security_1
+eol 14358 offset 4
+eol 1435e bit 2: secure port
+note 14372
+| Parse action for LIMITED VIEW ENABLED|DISABLED: bit 7 of
+| characteristics byte 4 (privilege required).
+func 14372 act_port_limited_view
+func 1437e act_port_limited_view_1
+eol 1438c offset 4
+eol 14392 bit 7: limited view
+note 143a6
+| Parse action for ON-DEMAND LOADING ENABLED|DISABLED (keywords of the
+| shared DECserver/DECrouter table): bit 0 of characteristics byte 5.
+func 143a6 act_port_on_demand
+func 143b2 act_port_on_demand_1
+eol 143be offset 5
+note 143da
+| Parse action for REMOTE MODIFICATION ENABLED|DISABLED: bit 1 of
+| characteristics byte 5.
+func 143da act_port_remote_mod
+func 143e6 act_port_remote_mod_1
+eol 143f2 offset 5
+note 1440e
+| Parse action for SET/DEFINE SERVER QUEUE LIMIT n|NONE: stores the value
+| (0..100; NONE gives 100) in server parameter byte 0x5b.
+func 1440e act_server_queue_limit
+func 1441a act_server_queue_limit_1
+eol 14420 server offset 0x5b: queue limit
+eol 14426 bit 8: NONE
+eol 14438 limit 100
+eol 14444 703: value out of range
+eol 1444c store 1 byte
+note 14464
+| Parse action for [INPUT|OUTPUT] SPEED s and ALTERNATE SPEED s|NONE.
+| The speed word (cmd_word) is looked up in the 13 entries of the speed
+| table at 0x200ae (6 bytes each, "   75" ... "19200"); the index is the
+| MC68681 baud rate code of the second set (ACR bit 7 = 1).  Byte 0 of
+| the characteristics holds the receive (input) code in the high nibble
+| and the transmit (output) code in the low nibble: SPEED (cmd_flags
+| bit 8) sets both, OUTPUT (bit 10) the low nibble, INPUT the high
+| nibble.  Bit 5 of byte 1 is set for 75-150 baud (two stop bits?).  For
+| ALTERNATE (bit 2) the code goes to both nibbles of byte 0x81 and bit 0
+| of byte 6 enables it (NONE, bit 3, clears both); it requires the
+| privilege check and hardware support (hw_config bit 3, else message 761).
+func 14464 act_port_speed
+func 14470 act_port_speed_1
+eol 14480 bit 2: ALTERNATE
+eol 14490 hardware support?
+eol 14498 761: hardware does not support it
+eol 1449c ALTERNATE SPEED NONE?
+eol 144a4 13 table entries
+eol 144a6 last entry of the speed table ("19200")
+eol 144b8 skip leading spaces
+eol 144c8 same length as the typed word?
+eol 144dc previous entry
+eol 144e2 703: no such speed
+eol 144f2 offset 0: speed codes
+eol 144fc both nibbles by default
+eol 14500 bit 8: SPEED (both directions)
+eol 14506 bit 10: OUTPUT
+eol 1450c INPUT: keep the transmit nibble
+eol 14516 OUTPUT: keep the receive nibble
+eol 14528 offset 1
+eol 1452e index 0-3 (75-150 baud)?
+eol 1453a bit 5: two stop bits?
+eol 1454a offset 0x81: alternate speed
+eol 14566 offset 6 bit 0: alternate speed on
+
+# ---- 0x14588-0x14d3e: SET/DEFINE SERVICE
+note 14588
+| Parse action for SERVICE name (first word after SERVICE): allocates the
+| service record (0x4c bytes) and stores its address in define_buffer
+| (0 when the name is too long or memory is short).  The record: +0
+| counted name (up to 16), +0x11 counted identification (0xff: not
+| given), +0x3a flags (bit 0 defined, bit 1 connections enabled, bit 2
+| queue enabled, bit 3 password set), +0x3b authorized ports (bit n-1 =
+| port n), +0x3c counted password (up to 6), +0x46 the port that gave the
+| command, +0x4a word: fields given (bit 1 connections, bit 2 queue,
+| bit 3 password, bits 8/9 ports enabled/disabled, bit 10 ports given).
+| Bytes 0-0x45 have the layout of an NVRAM service block (the NVRAM block
+| holds one byte per odd address).
+func 14588 act_service_begin
+func 14594 act_service_begin_1
+eol 145b2 name longer than 16?
+eol 145c6 0x4c bytes
+eol 145e2 identification not given
+eol 145e8 the port
+eol 145f4 copy the counted name
+eol 14604 no ports yet
+note 14612
+| Parse action at the end of a SET/DEFINE SERVICE command: applies the
+| record in define_buffer.  DEFINE (cmd_flags bit 15): finds the NVRAM
+| service block (10 blocks of 0x8c address bytes from NVRAM offset 0xa38,
+| searched from the last) with the same name, or else a free one; fields
+| not given are taken from the old block (or from the default block
+| svc_default_block); the merged record (0x45 bytes) is written to NVRAM
+| with nvram_write_request and the record is freed by svc_write_done.
+| SET: creates or changes the local service with sub_0068ea (name,
+| length, identification, length), then sets its flags (+0x2b), ports
+| (+0x2c) and password (+0x2d) and calls sub_006cb0.  Messages: 752 no
+| free block, 719 insufficient resources, 120 warning when hw_config bit 3
+| is clear.
+func 14612 act_service_apply
+func 1461e act_service_apply_1
+eol 1462a error already reported?
+eol 14646 bit 15: DEFINE
+eol 14650 NVRAM service block 9
+eol 14660 free block?
+eol 1467c compare the names (odd bytes)
+eol 14686 found the block
+eol 14690 previous block
+eol 1469e 752: no free service block
+eol 146b2 new service: take the defaults
+eol 146be mark the block changed?
+eol 146da identification given?
+eol 146e4 NVRAM identification (counted)
+eol 146ec at most 40 characters
+eol 1470e fields given
+eol 14718 old queue flag
+eol 1472c old connections flag
+eol 1473a defined
+eol 14742 old authorized ports
+eol 14746 ports given?
+eol 14750 combine with the new ports
+eol 14758 password given?
+eol 14762 old password (counted)
+eol 14780 NVRAM offset of the block
+eol 14786 0x45 bytes
+eol 1478a completion: free the record
+eol 14790 queue the NVRAM write
+eol 14794 bit 12: command completes later
+eol 147a0 SET: change the running service
+eol 147cc sub_0068ea: create/modify local service
+eol 147de 0xeb: no room for another service?
+eol 147e4 719: insufficient resources
+eol 147ea 752
+eol 147f4 fields given
+eol 14808 +0x2b bit 2: queue enabled
+eol 14822 +0x2b bit 1: connections enabled
+eol 14840 +0x2c: authorized ports
+eol 1484e +0x2d: password (7 bytes)
+eol 14898 sub_006cb0: service changed
+eol 148a8 free the record
+eol 148ae modem control hardware?
+eol 148b8 120: WARNING ... is not secure
+note 148c6
+| Combines an authorized port mask: d0 bits 8-9 (from the record's
+| field word) select 1 = OR d2 into d1 (enable), 2 = clear the d2 bits
+| in d1 (disable), 3 = replace d1 by d2.  Returns d1.
+func 148c6 svc_merge_ports
+note 148e8
+| Default NVRAM image of a service block (one byte per odd address): no
+| name, 40 spaces of identification, flags 6 (connections and queue
+| enabled), no ports, no password.
+label 148e8 svc_default_block
+note 14972
+| Parse action for an unexpected word in a SERVICE command: reports it
+| (sub_00f6c0) and frees the service record.
+func 14972 act_service_bad_word
+note 1497a
+| Parse action for a syntax error in a SERVICE command: message 701 and
+| frees the service record.
+label 1497a act_service_syntax
+note 1497e
+| Frees the record in define_buffer, if any.
+func 1497e free_define_buffer
+note 14994
+| Parse action for CLEAR/PURGE SERVICE name (or LOCAL: all local services,
+| cmd_flags bit 9).  CLEAR (bit 15 clear) deletes the running service
+| with sub_006b0a (name, length or -1 for all); 0xfe gives message 711,
+| other failures 707.  PURGE (bit 15) finds the NVRAM service block with
+| that name and erases its name length byte; for all services a 6-byte
+| context (+0 port, +4 block index) walks through the blocks with
+| svc_purge_next as the completion routine.
+func 14994 act_service_clear
+func 149a0 act_service_clear_1
+eol 149b8 bit 9: all local services
+eol 149c8 name longer than 16?
+eol 149d8 bit 15: PURGE (NVRAM)
+eol 149ec sub_006b0a: delete local service
+eol 14a04 0xfe: no such service
+eol 14a0a 711: no such service (name)
+eol 14a18 707
+eol 14a22 6-byte purge context
+eol 14a30 +0 the port
+eol 14a32 +4 block index
+eol 14a42 NVRAM service block 0
+eol 14a5c same length?
+eol 14a62 compare the names (odd bytes)
+eol 14a6c next block
+eol 14a7e 0 (erases the name length)
+eol 14a86 completion: release the port
+eol 14a8c write 1 byte to NVRAM
+label 14a9a nvram_zero_byte
+note 14a9c
+| NVRAM write completion: (4,a5) = the port; releases it (sub_00f5f4).
+func 14a9c nvram_done_release_port
+note 14aa8
+| NVRAM write completion of PURGE SERVICE LOCAL: erases the next defined
+| NVRAM service block after the index in the context ((4,a5) = context:
+| +0 port, +4 index), and finally frees the context and releases the
+| port.
+func 14aa8 svc_purge_next
+func 14ab4 svc_purge_next_1
+eol 14ac0 all 10 blocks done?
+eol 14af2 block in use?
+eol 14b12 call this routine again
+note 14b1e
+| Parse action for SERVICE ... QUEUE ENABLED|DISABLED: bit 2 of the
+| record flags (+0x3a), field word bit 2.
+func 14b1e act_service_queue
+func 14b2a act_service_queue_1
+eol 14b3e bit 14: DISABLED
+note 14b66
+| Parse action for SERVICE ... IDENTIFICATION "text": copies the counted
+| string (at most 40 characters, else message 703) to +0x11 of the
+| record.
+func 14b66 act_service_ident
+func 14b72 act_service_ident_1
+note 14bb8
+| Parse action for SERVICE ... CONNECTIONS ENABLED|DISABLED: bit 1 of the
+| record flags (+0x3a), field word bit 1.
+func 14bb8 act_service_connections
+func 14bc4 act_service_connections_1
+note 14c00
+| Parse action at the end of SERVICE ... PORTS list|ALL [ENABLED|DISABLED]:
+| stores the port mask (svc_port_mask, or 0xff for ALL, cmd_flags bit 8)
+| in +0x3b of the record and records in the field word whether the ports
+| are added (bit 8), removed (bit 9, DISABLED) or replaced (bits 8+9, no
+| keyword: cmd_flags bit 4); bit 10 = ports given.  A second PORTS clause
+| is a syntax error (701).
+func 14c00 act_service_ports
+func 14c0c act_service_ports_1
+note 14c98
+| Parse action for one port number or range (n or n-m, cmd_flags
+| bit 13 = after the "-") in a SERVICE ... PORTS list: sets the bits in
+| svc_port_mask.  Numbers 1-8 only (else 703).
+func 14c98 act_service_port_number
+func 14ca4 act_service_port_number_1
+eol 14cc8 bit 13: second number of a range
+eol 14cce first number, for a range
+note 14d1a
+| NVRAM write completion of DEFINE SERVICE: (4,a5) = the record; frees it
+| and releases the port saved at +0x46.
+func 14d1a svc_write_done
+func 14d26 svc_write_done_1
+note 14d3e
+| Parse action for SERVICE ... PASSWORD "text": copies the counted string
+| (at most 6 characters, else 741) to +0x3c of the record and sets flag
+| bit 3; an empty string clears the password.
+func 14d3e act_service_password
+func 14d4a act_service_password_1
+
+# ---- 0x14da6-0x15292: more port characteristics; applying them to the
+# ---- listed ports
+note 14da6
+| Parse action for SESSIONS LIMIT n|NONE: low nibble of port
+| characteristics byte 0x3e (1-8; NONE gives 8).
+func 14da6 act_port_session_limit
+func 14db2 act_port_session_limit_1
+eol 14de2 offset 0x3e: session limit, name length
+note 14df4
+| Parse action for TYPE ANSI|SOFTCOPY|HARDCOPY: bits 1-2 of port
+| characteristics byte 6 (ansi 3, softcopy 1, hardcopy 0).
+func 14df4 act_port_type
+func 14e00 act_port_type_1
+eol 14e06 offset 6
+note 14e1e
+| Parse action for NAME name and USERNAME "name".  NAME (cmd_flags bit 5
+| clear) needs exactly one port in the list, checks that no other port
+| has the same name (port_name_check), and stores the name in the
+| characteristics block: length in the high nibble of byte 0x3e (16 is
+| written as 0), text from byte 0x3f, and sets bit 3 of byte 4.  USERNAME
+| stores a counted string at byte 0x4f.  At most 16 characters.
+func 14e1e act_port_name
+func 14e2a act_port_name_1
+eol 14e30 more than one port named?
+eol 14e36 bit 5: USERNAME
+eol 14e3c 701
+eol 14e54 bit 6 of cmd_state
+eol 14e6e offset 0x3e: name
+eol 14e70 another port with this name?
+eol 14e82 offset 0x4f: username
+eol 14eae keep the session limit nibble
+eol 14ece offset 4 bit 3: port name set
+note 14edc
+| Counts the ports in cmd_port_mask; returns carry set when there is more
+| than one.
+func 14edc count_listed_ports
+func 14ee8 count_listed_ports_1
+note 14f16
+| Parse action at the end of a SET/DEFINE PORT or SERVER characteristics
+| command.  The first parse only checks the syntax and saves the
+| position of the characteristics (port_list_save); this routine then
+| re-parses that text once for each port in cmd_port_mask with bit 1 of
+| cmd_state set, so that the actions store the values (apply_port_chars).
+| Bit 5 of cmd_state (several ports) records the last port in
+| port_list_last.  Finally clears cmd_state and the group state.
+func 14f16 act_apply_to_ports
+func 14f22 act_apply_to_ports_1
+eol 14f28 error already reported?
+eol 14f34 already in the applying pass?
+eol 14f40 bit 3: applied once
+eol 14f52 bit 5: a list of ports
+eol 14f60 find the highest port number
+eol 14f74 start with port 1
+eol 14f7e port in the list?
+eol 14f82 apply to this port
+note 14fc8
+| Parse action after an AUTHORIZED GROUPS / SERVICE GROUPS list with
+| ENABLED|DISABLED: in the checking pass records in group_neg_mask
+| whether list number group_pass was DISABLED; counts the lists.
+func 14fc8 act_groups_end
+func 14fd4 act_groups_end_1
+note 1500a
+| Applies the saved characteristics text to one port (cmd_port_number):
+| sets cmd_state bit 1, restores the parser registers from
+| port_list_save, keeps only cmd_flags bits 15, 11 and 7, and runs the
+| parser (sub_01b5c2).  Then: SET (operational): calls sub_00a4f0 if
+| something requires it (0x1182) and sub_0104ee when cmd_flags bit 9 is
+| set.  DEFINE: writes the port's NVRAM block (0x8c address bytes at NVRAM
+| offset 0x178 + 0x118 * (port-1)) from define_buffer with
+| port_write_done as the completion, marking the port in define_ports.
+| DEFINE SERVER (cmd_flags bit 13): writes the server block (0xa5 bytes at
+| offset 0) with server_write_done.
+func 1500a apply_port_chars
+func 15016 apply_port_chars_1
+eol 15016 bit 1: applying pass
+eol 15024 parser position of the characteristics
+eol 1502a keep DEFINE, PORT and bit 7
+eol 15032 run the parser on the saved text
+eol 15038 select the port
+eol 1504a bit 13: SERVER characteristics
+eol 15052 bit 15: DEFINE
+eol 15058 something to restart on the port?
+eol 1506c sub_00a4f0
+eol 15080 bit 9
+eol 15094 sub_0104ee
+eol 150a6 bit 12: command completes later
+eol 150b4 port number
+eol 150bc a DEFINE write is pending
+eol 150c8 +0x8c port index
+eol 150cc NVRAM address offset of the port block
+eol 150d6 +0x90 the port that gave the command
+eol 150dc a list of ports?
+eol 150f8 +0x94 = 0xff: not the last port
+eol 15108 0x8c bytes
+eol 1510e completion
+eol 15130 +0xa6 the port that gave the command
+eol 15138 NVRAM offset 0
+eol 1513e 0xa5 bytes
+eol 15144 completion
+note 15150
+| NVRAM write completion of DEFINE PORT: (4,a5) = the record; clears the
+| port's define_ports bit, frees the record and, for the last port of
+| the list (+0x94 = 0), releases the port that gave the command.
+func 15150 port_write_done
+note 15180
+| NVRAM write completion of DEFINE SERVER: (4,a5) = the record; frees it
+| and releases the port saved at +0xa6.
+func 15180 server_write_done
+func 1518c server_write_done_1
+note 151a4
+| Parse action at the start of the port characteristics (state 0x1c2a).
+| DEFINE: in the checking pass refuses a port that has a DEFINE write
+| pending (730) and checks that memory is available (allocates and frees
+| 0x9d bytes, more for a list of ports); in the applying pass allocates
+| the record (0x95 bytes) and copies the port's NVRAM block into it
+| (define_buffer).  For AUTHORIZED/SERVICE GROUPS ALL (0xfbe bit 6)
+| clears the 33 group bytes at characteristics offset 0x60 (or 0x8c for
+| 0xfbe bit 1).
+func 151a4 act_port_chars_begin
+func 151b0 act_port_chars_begin_1
+eol 151ba bit 15: DEFINE
+eol 151c4 port index
+eol 151c6 applying pass?
+eol 151ee DEFINE write pending for the port?
+eol 15222 730: temporary resource conflict
+eol 15258 0x8c bytes from NVRAM (odd bytes)
+eol 15266 0xfbe: second qualifier word
+eol 1526c bit 6: GROUPS ... ALL
+note 15292
+| Parse action (state 0x1c24, 0x226e): saves the parser registers d4,
+| d6, a4 and a6 in port_list_save: the start of the characteristics.
+func 15292 parse_save_list
+note 1529e
+| Parse action between two characteristics: clears the qualifier bits
+| of cmd_flags except bits 15, 13, 11, 9 and 7.
+func 1529e parse_next_char
+note 152a8
+| Parse action: saves the parser position (d6 count, a6 input pointer) in
+| parse_mark.
+func 152a8 parse_mark_save
+func 152b4 parse_mark_save_1
+note 152c0
+| Parse action: restores the parser position from parse_mark (backs up
+| to the mark).
+func 152c0 parse_mark_restore
+func 152cc parse_mark_restore_1
+note 152d8
+| Parses a character for a port characteristic (called from 0x13a8a):
+| reads the next input character from (a6), d6 counting; "^x" gives the
+| control character x-0x40.  The result goes to fmt_scratch as a counted
+| string; characters below 0x20, and the six characters of
+| forbidden_chars, return d4 = 0xff with (4,a2) = fmt_scratch (invalid).
+| A longer word is copied (up to 15 characters) and also returns 0xff.
+func 152d8 parse_char_value
+eol 152f4 "^"
+eol 1531e control character
+eol 15324 not allowed as a character value
+note 1620c
+| Characters that a characteristic such as a switch may not be: CR,
+| space, "^", ^R, ^U, ^Z.
+label 1620c forbidden_chars
+note 15384
+| Parse action for MODEM CONTROL ENABLED|DISABLED: bit 0 of port
+| characteristics byte 3; needs modem control hardware (hw_config bit 3,
+| else 761).  A SET on the running port calls port_reconfigure.
+func 15384 act_port_modem_control
+func 15390 act_port_modem_control_1
+eol 1539e offset 3: modem signals
+eol 153b0 modem control hardware?
+note 153dc
+| Parse action for DSRLOGOUT, DTRWAIT, RING and SIGNAL CHECK ENABLED|
+| DISABLED: port characteristics byte 3, bit 4 DSRLOGOUT (cmd_flags
+| bit 4), bit 5 RING (bit 5), bit 6 SIGNAL CHECK (bit 6), bit 3 DTRWAIT.
+| Needs modem control hardware (761).  A SET calls port_reconfigure.
+func 153dc act_port_modem_signal
+func 153e8 act_port_modem_signal_1
+eol 153fa offset 3
+eol 15400 RING?
+eol 15406 DSRLOGOUT?
+eol 1540c SIGNAL CHECK?
+eol 15418 DTRWAIT: bit 3
+
+# ---- 0x154b2-0x15c40: SET/DEFINE SERVER characteristics and passwords
+note 154b2
+| Parse action for SERVER PROMPT "text": stores the counted prompt in
+| server parameters 0x8e-0x9e (at most 16 characters); an empty string
+| restores the default "Local> " (from 0x137a3).
+func 154b2 act_server_prompt
+func 154be act_server_prompt_1
+eol 154cc server offset 0x8f: prompt text
+eol 154d6 "Local> "
+eol 1550e copy to the prompt buffer 0x1125
+eol 15526 length at offset 0x8e
+note 1552c
+| Parse action for SERVER NAME, IDENTIFICATION and SOFTWARE: stores the
+| counted string in the server parameters: NAME (cmd_flags bit 1) at
+| 0x06 (16 characters), IDENTIFICATION (bit 0) at 0x17 (40), SOFTWARE
+| at 0x4e (9).  NAME and IDENTIFICATION set cmd_state bit 0 (LAT data
+| change, see server_param_busy).  A SET of the name calls sub_005f78; a
+| SET of the identification sets bit 1 of 0xc84 and 0xc92 and sends the
+| announcements now (lat_announce_now).
+func 1552c act_server_name
+func 15538 act_server_name_1
+eol 15546 server offset 7: name
+eol 1554c bit 0 of cmd_state: LAT data changed
+eol 1555e server offset 0x18: identification
+eol 15570 server offset 0x4f: software (load file)
+eol 15594 the length byte before the text
+eol 155d0 sub_005f78: server name changed
+note 155f2
+| Parse action for SERVER LOGIN/PRIVILEGED/MAINTENANCE PASSWORD "text"
+| given on the command line.  LOGIN (cmd_flags bits 0-1 clear) goes to
+| server parameters 0x47-0x4d and PRIVILEGED (bit 0) to 0x40-0x46, at
+| most 6 characters (else 741).  MAINTENANCE (bit 1) is 1-16 hex digits
+| (an empty string gives "0"), converted by hex_to_bytes into 8 bytes at
+| 0x83.
+func 155f2 act_server_password
+func 155fe act_server_password_1
+eol 15618 server offset 0x48: login password
+eol 15620 server offset 0x41: privileged password
+eol 15634 server offset 0x83: maintenance password
+eol 15668 upper case
+note 156a8
+| Parse action for the numeric server characteristics: checks cmd_number
+| against the limit and stores it.  cmd_flags select: bit 1 NUMBER
+| (offset 2, word, 0-32767), bit 0 CONSOLE PORT (0x58, 0-8, NONE = 0),
+| bit 4 NODES LIMIT (0x8c, word, 1-1000, NONE = 0), bit 2 RETRANSMIT
+| LIMIT (0x5e, 4-120), bit 3 SESSIONS LIMIT (0x82, 0-64, NONE = 64),
+| none of these PASSWORD LIMIT (0x5d, 0-10; NONE gives 0xff, which
+| then fails the check?).  Values out of range give
+| 703.  NUMBER and RETRANSMIT LIMIT set cmd_state bit 0.
+func 156a8 act_server_number
+func 156b4 act_server_number_1
+eol 156c2 server offset 2: node number
+eol 156e2 server offset 0x58: console port
+eol 15704 server offset 0x8c: nodes limit
+eol 15740 server offset 0x5e: retransmit limit
+eol 1575a server offset 0x82: sessions limit
+eol 15776 server offset 0x5d: password limit
+eol 15786 NONE: 0xff, above the limit of 15
+eol 157bc word: high byte first
+note 157e4
+| Parse action for SERVER HEARTBEAT, ODT, DUMP, LOCK, BROADCAST and
+| ANNOUNCEMENTS ENABLED|DISABLED: bit (cmd_flags bits 0-2) of server
+| parameter byte 0x59; bits 3-5 (LOCK, BROADCAST, ...) are stored
+| inverted (set = disabled).  A SET of ANNOUNCEMENTS (bit 6) calls
+| lat_announce_now.
+func 157e4 act_server_enable
+func 157f0 act_server_enable_1
+eol 15800 server offset 0x59: enable bits
+eol 1581e inverted sense for bits 3-5
+note 1585c
+| Parse action for SERVICE name PASSWORD without a string: prompts for the
+| password ("%\n\rPassword> ") with password state 8 and saves
+| define_buffer and cmd_flags across the prompt.
+func 1585c act_service_pw_prompt
+func 15868 act_service_pw_prompt_1
+eol 15894 password state 8: service password
+note 158b4
+| Password state 8 (jump table 0x1b59e entry 7): keeps the typed service
+| password (at most 6 characters, else 741) in pw_entry and prompts for
+| "Verification> " (state 9).
+func 158b4 svc_pw_entered
+func 158c0 svc_pw_entered_1
+eol 15900 password state 9: verification
+eol 15906 "%\n\rVerification> "
+note 15930
+| Password state 9 (jump table 0x1b59e entry 8): compares the
+| verification with pw_entry (message 742 when different); on a match
+| stores the password in the service record and applies the command
+| (act_service_apply).
+func 15930 svc_pw_verified
+func 1593c svc_pw_verified_1
+eol 1598c 742: verification failed
+note 159da
+| Parse action for SET/DEFINE SERVER LOGIN|PRIVILEGED|MAINTENANCE PASSWORD
+| without a string: needs privilege, prompts "Password> " with password
+| state 2 and saves cmd_flags.
+func 159da act_server_pw_prompt
+func 159e6 act_server_pw_prompt_1
+eol 15a0c password state 2: server password
+note 15a26
+| Password state 2 (jump table 0x1b59e entry 1): keeps the typed server
+| password in pw_entry (1-6 characters, or 1-16 hex digits for
+| MAINTENANCE) and prompts for "Verification> " (state 3).
+func 15a26 server_pw_entered
+func 15a32 server_pw_entered_1
+eol 15a52 MAINTENANCE: up to 16
+eol 15a84 password state 3
+note 15aa4
+| Password state 3 (jump table 0x1b59e entry 2): compares the
+| verification with pw_entry (742 when different) and stores the
+| password: PRIVILEGED at server offset 0x40, MAINTENANCE (converted by
+| hex_to_bytes) at 0x83, LOGIN at 0x47 (store_server_string).
+func 15aa4 server_pw_verified
+func 15ab0 server_pw_verified_1
+eol 15ad2 applying
+eol 15b30 server offset 0x40
+eol 15b3e server offset 0x83
+eol 15b4e server offset 0x47
+note 15b5a
+| Converts the hex digits before a3 (d4+1 of them, from the end) into
+| bytes, right-aligned in the 8 bytes of cmd_string; sets cmd_string_len
+| to 8.  Returns carry set on a character that is not a hex digit.
+func 15b5a hex_to_bytes
+func 15b66 hex_to_bytes_1
+note 15ba6
+| Converts the ASCII hex digit in d0 (0-9, A-F) to its value; carry set
+| when it is not a hex digit.
+func 15ba6 hex_digit_value
+note 15bd0
+| Stores the counted string at cmd_string_len in the server parameters at
+| offset d2: SET copies it into server_params (store_server_ram); DEFINE
+| writes it into the NVRAM server block (offset 2*d2) through a
+| temporary buffer (+0 port) freed by nvram_done_free.
+func 15bd0 store_server_string
+note 15c2a
+| NVRAM write completion: (4,a5) = the buffer; frees it and releases the
+| port saved at +0.
+func 15c2a nvram_done_free
+note 15c40
+| Checks that no other port has the counted name at cmd_string_len
+| (d2 = 0x3e).  The names of the other ports come from their operational
+| characteristics (port_table, +0x4c) or, for DEFINE, from their NVRAM
+| blocks (nvram_port_blocks, +0x7c); the length is in the high nibble
+| (0 = 16).  A port that is itself in cmd_port_mask does not count.
+| Returns d6 = 1 when the name is usable; otherwise prints message 750
+| (another port has this name) and returns d6 = 0xf4.  With d2 = 0x3a
+| it first copies the port's own name to fmt_scratch and checks its
+| characters against the table at 0x4f78.
+func 15c40 port_name_check
+func 15c4c port_name_check_1
+eol 15c7c 0x3a: check the own name first
+eol 15cc4 valid characters
+eol 15d24 port in the list being changed?
+note 15d40
+| NVRAM addresses of the 8 port blocks (0x80001 + 0x178 + 0x118 * n).
+label 15d40 nvram_port_blocks
+note 15d60
+| Reads byte d2 of the characteristics of the port being changed into
+| d0: from the DEFINE record (define_buffer) when cmd_flags bit 15 is set,
+| else from the operational block at 0xe(a0).  Only in the applying pass
+| (cmd_state bit 1); otherwise d0 is unchanged.  d1 = cmd_flags, a0 = port.
+func 15d60 port_char_read
+func 15d6c port_char_read_1
+eol 15d6c applying pass?
+note 15d8e
+| Writes d0 to byte d2 of the characteristics of the port being changed
+| (see port_char_read).  Refused (message 734) for port 9 (sub_00f6e8).
+| In the checking pass of a DEFINE only the privilege is checked.
+func 15d8e port_char_write
+func 15d9a port_char_write_1
+eol 15d9a port 9?
+
+# ---- 0x15dd0-0x161e6: SERVER SERVICE GROUPS, server parameter access,
+# ---- error messages
+note 15dd0
+| Parse action for one group number or range in a SERVER SERVICE GROUPS
+| list: n, n-m (cmd_flags bit 4 for the second number) or ALL (bit 8),
+| 0-255.  Sets or clears (DISABLED list, group_neg_mask) the group bits
+| in the 32-byte bitmap at server parameter 0x61 (bit n%8 of byte
+| 0x61+n/8), then stores at 0x60 the number of bytes up to the last
+| nonzero one.  group_lists_left counts the lists in the checking pass;
+| when the last list of a SET has been applied, sets +0x5b of the local
+| node to 0xff, bit 1 of 0xc84, bit 0 of 0xc92 and sends the
+| announcements now (lat_announce_now).
+func 15dd0 act_service_groups
+func 15ddc act_service_groups_1
+eol 15e04 group_lists_left: count the lists
+eol 15e0a ALL?
+eol 15e38 bit 4: second number of a range
+eol 15e6c server offset 0x61: group bitmap
+eol 15eb4 find the last nonzero byte
+eol 15ed0 server offset 0x60: bitmap length
+note 15f22
+| Reads byte d2 of the server parameters into d0: from define_buffer for
+| DEFINE, else from server_params.  Only in the applying pass.
+func 15f22 server_param_read
+func 15f2e server_param_read_1
+note 15f52
+| Parse action at the start of the server characteristics (state 0x2274).
+| DEFINE: in the applying pass allocates the record (0xaa bytes) and
+| copies the NVRAM server block (0xa5 bytes) into it (define_buffer).
+| For SERVICE GROUPS ALL (0xfbe bit 6) clears the 33 bytes from 0x60.
+func 15f52 act_server_chars_begin
+func 15f5e act_server_chars_begin_1
+eol 15fa8 NVRAM server block (offset 0)
+eol 15fc2 0xfbe bit 6: GROUPS ALL
+note 16000
+| Stores the counted string cmd_string_len (bytes from cmd_string) at
+| server parameter offset d2: into define_buffer for DEFINE, into
+| server_params for SET.  Not while the LAT data are busy
+| (server_param_busy).
+func 16000 store_server_param
+func 1600c store_server_param_1
+func 1602a store_server_bytes
+func 16036 store_server_bytes_1
+note 1605e
+| Returns d0 = 0xff (and prints message 728 or 704) when the server
+| parameters cannot be changed now: cmd_flags bit 7 (704), or a SET while
+| LAT is running (cmd_state bit 0) and sessions (queue_list or 0xb28)
+| exist (728).  Otherwise d0 = 0.
+func 1605e server_param_busy
+note 16098
+| Copies d3 bytes from (a0) to server_params + d2.
+func 16098 store_server_ram
+func 160a4 store_server_ram_1
+note 160b6
+| SET SERVER PROMPT: copies the prompt (cmd_string_len bytes from server
+| offset d2) to the prompt buffer at 0x1125.
+func 160b6 copy_prompt
+func 160c2 copy_prompt_1
+note 160f0
+| Selects the port to be changed (sub_00eb86).  Returns carry clear when
+| d0 = 1; otherwise prints the error that sub_00eb86 chose and returns
+| carry set.
+func 160f0 select_target_port
+note 1610e
+| Error message entries: each loads the message address into a1 and
+| prints it with sub_00f5e4 (once per command).
+label 1610e err_728
+label 16118 err_704
+label 16122 err_750
+func 1612c err_742
+label 16136 err_761
+label 1613e err_730
+label 16146 err_707
+label 1614e err_711
+func 16156 err_719
+func 1615e err_752
+func 16166 err_743
+func 1616e err_741
+label 16176 err_736
+label 1617e err_703
+label 16186 err_701
+label 1618e err_729
+label 16196 err_712
+label 1619e err_713
+label 161a6 err_770
+label 161ae err_717
+label 161b4 err_print
+eol 1610e "%A728-%IBwith %I3%I7/pending"
+eol 16118 "%A704- %IW%IX"
+eol 16122 "%A750- Another %IQ has this %KK"
+eol 1612c "%A742- %KF %KG failed"
+eol 16136 "%A761- %IQ hardware does not support..."
+eol 1613e "%A730- Temporary resource conflict..."
+eol 16146 "%A707- Existing or queued %MK prevent %IW"
+eol 1614e "%A711- %IR %L%IM"
+eol 16156 "%A719- Insufficient resources to ..."
+eol 1615e "%A752- %IR %KC %IU"
+eol 16166 "%A743- Another %IQ already %k0"
+eol 1616e "%A741- %IG%KF"
+eol 16176 "%A736-%IBby a DEFINE %IS"
+eol 1617e "%A703- Value %IKor%IN, "%L""
+eol 16186 "%A701- %IS syntax%I4"
+eol 1618e "%A729-%IBby a SET %IS"
+eol 16196 "%A712- No %I3%I7"
+eol 1619e "%A713- %I3already %I7"
+eol 161a6 "%A770- %IK%IW with %ME %KZ"
+eol 161ae "%A717- %IT %D not %I7"
+note 161bc
+| Reconfigures the running port a0 after a change of its modem or line
+| characteristics (sub_00d648).
+func 161bc port_reconfigure
+note 161d8
+| Sends the LAT service announcements now (sub_005f54).
+func 161d8 lat_announce_now
+note 161e6
+| Queues an NVRAM write (sub_005d2c): a1 = source, a4 = NVRAM address
+| offset, d0 = length (bytes), a3 = completion routine, a0 = argument of
+| the completion routine.
+func 161e6 nvram_write_request
+
+# ---- 0x16212-0x16d54: SHOW/LIST/MONITOR dispatch, QUEUE, SESSIONS, USERS
+note 16212
+| Parse action at the end of a SHOW/LIST/MONITOR command (state 0x2b8e):
+| allocates a display context (0x3b bytes) and calls the display routine
+| for the subject in 0xfbe (show_routines).  The context: +0 routine,
+| +4 port, +8 cmd_flags, +0xc cmd_number, +0x10 status (bit 0: failed),
+| +0x14 cmd_port_number, +0x18 cmd_port_mask, +0x1a copy of the counted
+| string cmd_string_len (33 bytes).  The display routine gets (4,a5) =
+| the port and (8,a5) = the context; it finishes with show_done.  LIST
+| (cmd_flags bit 15) needs privilege (sub_00f724).
+func 16212 act_show
+func 1621e act_show_1
+eol 16238 0x3b bytes
+eol 16248 subject (0xfbe)
+eol 16298 cmd_flags bit 13
+eol 162bc display failed?
+note 162cc
+| Completion of a SHOW display (a0 = display context; carry set on entry:
+| the display failed).  Restores cmd_flags, cmd_number, cmd_port_number,
+| cmd_port_mask and cmd_string from the context, clears cmd_state and
+| sets bit 7 of +0x12e of the port.  For a repeating display (cmd_flags
+| bit 7, MONITOR?) on a line without +0x128 bit 2 it writes "ESC[J" and
+| (unless +0x12f bit 3) "ESC[H" and runs the display routine again,
+| keeping the context while the routine succeeds.  Otherwise it frees the
+| context and writes CR LF.
+func 162cc show_done
+func 162d8 show_done_1
+eol 1632e fmt_args[0] = "\r\nLocal -"
+eol 16334 clear cmd_state
+eol 16340 bit 7: MONITOR?
+eol 16352 "\x1b[J"
+eol 16366 "\x1b[H"
+eol 16382 run the display again
+eol 16398 "\r\n"
+note 16d34
+| SHOW subject routines, indexed by the word at 0xfbe: 0 NODES, 1 PORTS
+| (?), 2 QUEUE, 3 COUNTERS, 4 SERVICES, 5 SESSIONS, 6 USERS, 7 SERVER (?).
+label 16d34 show_routines
+note 163a6
+| SHOW QUEUE [NODE name | SERVICE name | PORT n | ALL]: lists the entries of
+| queue_list that match (cmd_flags bit 0 node, bit 1 port, else service;
+| bit 9 ALL) with the header and line formats at 0x20494-0x2049c
+| ("Position  ... Source Node ... Service ... Port").  Prints one line per
+| call; show_queue_next continues.
+func 163a6 show_queue
+func 163b2 show_queue_1
+eol 163d0 bit 9: ALL
+eol 163d6 bit 1: PORT n
+eol 16402 bit 0: NODE
+eol 1640c the node list, name at +8
+eol 16420 the port table, number at +8
+eol 1642e the service list, name at +8
+eol 16436 find the named object
+eol 16440 -1: not found
+eol 16444 display context, 0x18 bytes
+eol 1644e +8 position in the queue
+eol 16484 header format
+note 164b8
+| Continuation of SHOW QUEUE: (4,a5) = context (+0 object, +4 port, +8
+| current queue entry, +0xc next, +0x10 outer context, +0x14 selection,
+| +0x16 cmd_flags); prints the next matching entry (queue_line_args),
+| or ends the display.
+func 164b8 show_queue_next
+func 164c4 show_queue_next_1
+note 16568
+| Finds the next queue entry (from +8/+0xc of the context in a5) that
+| matches the selection (d2 bit 0 node +0x1a, bit 1 port +0x22 or the
+| service's authorized ports, else service +0x1e); a0 = entry or 0.
+func 16568 queue_find_next
+func 16574 queue_find_next_1
+note 165ea
+| Builds the arguments (fmt_args, a2) of one SHOW QUEUE line from queue
+| entry a0: position (+0x14), entry id (+0x12), node name (+0x1a), service
+| name (+0x1e) and port (+0x22: number and name); a1 = the line format.
+func 165ea queue_line_args
+func 165f6 queue_line_args_1
+note 16676
+| Looks up an object by name (cmd_string) in the linked list at a0 (name
+| at offset d7), or, for d2 bit 1, in the port table by number
+| (cmd_number).  Returns a0 = the object or 0 (Z set).
+func 16676 find_named_object
+func 16682 find_named_object_1
+note 166cc
+| SHOW SESSIONS [PORT n | ALL]: for one port prints its sessions
+| (port_sessions_show); for several ports (cmd_flags bit 9) a context
+| (0x14 bytes: +0 port, +4, +8, +0xc cmd_flags, +0x10 port mask) walks
+| through the ports with show_sessions_next.
+func 166cc show_sessions
+func 166d8 show_sessions_1
+eol 16702 "%N"
+note 16806
+| Continuation of SHOW SESSIONS for a list of ports: shows the next port
+| of the mask, or ends the display.
+func 16806 show_sessions_next
+func 16812 show_sessions_next_1
+note 16910
+| Prints the sessions of the selected port (0xca(port) = number of
+| sessions, 0xd2(port) = up to 8 session pointers): "- Session n: ..."
+| lines (formats 0x20727-0x2078c) with the mode (Interactive, Passall,
+| Pasthru), service, node and, when queued, the position ("Queued at").
+| Returns d0 = 1 when something was printed; carry set on error.
+func 16910 port_sessions_show
+func 1691c port_sessions_show_1
+eol 16970 number of sessions
+eol 16980 session table
+eol 169a6 session +0x4a: active?
+eol 169e2 session +0x1d: mode bits
+eol 169fe session +0x51: service name
+eol 16a06 session +0x14: node
+note 16a9e
+| For a queued session (session +0xc: connection, +0x130 bits 0 and 6)
+| puts the queue position into the arguments ("Queued at"); d6 = 0xff
+| then.
+func 16a9e session_queue_args
+func 16aaa session_queue_args_1
+note 16aee
+| SHOW USERS: one line per port (all 8 ports with a header for a plain
+| SHOW USERS, or the selected port when called from SHOW PORT, cmd_flags
+| bit 5): port number, username (+0x5d), state ("Local Mode", "Service
+| Mode", the connected service or "None").
+func 16aee show_users
+func 16afa show_users_1
+eol 16b22 header
+eol 16b6a sub_01a6ba: port state
+note 16c40
+| Common start of a display continuation.  Carry set on entry: a0 is the
+| context of a display that cannot continue.  Otherwise frees the
+| context of the previous step (a0, whose +0xc is the outer context),
+| sets cur_display, and refuses to continue (carry set) when the port's
+| output is stopped (line +0x12f bit 3 without +0x12e bit 6) or, when
+| 0x8b1 bit 0 is set, the port is marked in display_busy_ports (message
+| 730).  Returns
+| a5 = context, a4 = port.
+func 16c40 display_resume
+func 16c4c display_resume_1
+note 16cc6
+| Clears the port's bit (a4 = port) in display_busy_ports.
+func 16cc6 display_busy_clear
+func 16cd2 display_busy_clear_1
+note 16cea
+| Sets the port's bit (a4 = port) in display_busy_ports.
+func 16cea display_busy_set
+func 16cf6 display_busy_set_1
+note 16d0e
+| When bit 13 of d1 (cmd_flags; set by act_show) is set, clears it and
+| calls sub_00ee94.
+func 16d0e display_monitor_setup
+note 16d1c
+| Steps through a linked list: a0 = link; returns the next element after
+| a6 (or the first when a6 is the head), stopping at a2.  Z set at the
+| end of the list.
+func 16d1c list_next
+
+# ---- 0x16d54-0x17128: LIST SERVICES (NVRAM service blocks)
+note 16d54
+| LIST SERVICES [name]: shows the services defined in the NVRAM service
+| blocks; all of them (nvram_svc_list) or the named one
+| (nvram_svc_show).  Marks a display busy on the port.
+func 16d54 list_services
+func 16d60 list_services_1
+eol 16d6c sub_00f73e
+eol 16da2 bit 2: a name is given
+eol 16dc4 711: no such service
+note 16dd2
+| Starts the listing of all defined NVRAM services: converts the first
+| defined block into a temporary service entry (nvram_svc_to_entry) and
+| displays it with the service display item list (svc_display_items).
+func 16dd2 nvram_svc_list
+func 16dde nvram_svc_list_1
+eol 16dde NVRAM service block 0 (odd bytes)
+eol 16dee 0x6d bytes: temporary service entry
+note 16e7a
+| Continuation of LIST SERVICES: converts and shows the next defined
+| NVRAM service block, or ends the display.
+func 16e7a nvram_svc_list_next
+func 16e86 nvram_svc_list_next_1
+note 16f0a
+| LIST SERVICE name: finds the NVRAM service block with the name in
+| cmd_string (message 711 if none) and shows it.
+func 16f0a nvram_svc_show
+func 16f16 nvram_svc_show_1
+note 17024
+| Display completion that frees the context and its +0 buffer and clears
+| the busy bit (no reference found).
+func 17024 nvram_svc_done
+func 17030 nvram_svc_done_1
+note 17050
+| Converts NVRAM service block a6 (odd bytes) into the service entry a3:
+| name to +8, identification to +0x2d (pointer at +0x1e, 0 when empty),
+| block byte 0x43 to +0x19 (rating?), flags to +0x2b-0x2c.  Advances a6
+| to the next block.
+func 17050 nvram_svc_to_entry
+func 1705c nvram_svc_to_entry_1
+note 170ac
+| Copies d0+1 bytes from the odd bytes at a0 to a1; returns d0 = 0.
+func 170ac nvram_copy_odd
+note 170b8
+| Finds the next defined NVRAM service block from a6 (d2 = blocks left);
+| skips the blocks marked in nvram_status.  Z set when none is left.
+func 170b8 nvram_svc_next_defined
+func 170c4 nvram_svc_next_defined_1
+note 170f4
+| Allocates the display context (0x16 bytes) of a service entry display:
+| +8 = nvram_svc_list_next, +0xc = a3, +0x10 = 4 items.
+func 170f4 svc_display_context
+
+# ---- 0x1712e-0x17860: SHOW/LIST NODES
+note 1712e
+| SHOW NODES [name | ALL] [STATUS | SUMMARY | COUNTERS]: with a name
+| (cmd_flags bit 2) shows that node (show_node_one), else walks
+| node_list.  cmd_flags: bit 0 STATUS (or FULL), bit 1 COUNTERS, neither
+| SUMMARY (header 0x2012c), bit 9 ALL.  In the context word (d2): bit 7
+| COUNTERS, bit 5 STATUS, bit 1 ALL, bit 2 not cmd_flags bit 7.
+func 1712e show_nodes
+eol 17138 cmd_flags bit 2: a node name given?
+func 17148 show_nodes_all
+func 17154 show_nodes_all_1
+eol 17184 display context, 0x14 bytes
+eol 171a2 summary header
+note 1720a
+| Continuation of SHOW NODES: shows the next node of node_list that
+| svc_check_selected accepts, in the chosen form, or ends the display.
+func 1720a show_nodes_next
+func 17216 show_nodes_next_1
+note 172e4
+| SHOW NODE name: finds the node (sub_00f546; 711 if unknown) and shows
+| it in the chosen form.
+func 172e4 show_node_one
+func 172f0 show_node_one_1
+note 1738e
+| One SHOW NODES SUMMARY line for node a0 (svc_fmt_line_args); sets d2
+| bit 15 on failure.
+func 1738e node_summary_line
+func 1739a node_summary_line_1
+note 173d4
+| SHOW NODE COUNTERS for node a0: starts a 7-item display
+| (node_counters_next, items of counter_disp_fields at 0x1835c) headed
+| by the node name and the header at 0x202e2 or +0x64 (0 or 0xd58: the
+| default).
+func 173d4 node_counters_show
+func 173e0 node_counters_show_1
+note 17412
+| SHOW NODE STATUS for node a0: starts a 5-item display
+| (node_status_next, routines at 0x18386).
+func 17412 node_status_show
+func 1741e node_status_show_1
+eol 1742e context 0x15 bytes
+note 17496
+| Continuation of SHOW NODE COUNTERS: prints the next item of the field
+| table at 0x1835c (format pointer, two field offsets; offset 0x1c gives
+| the seconds since the counters were zeroed: uptime_seconds - node
+| +0x1c).
+func 17496 node_counters_next
+func 174a2 node_counters_next_1
+note 17548
+| Continuation of SHOW NODE STATUS: calls the next routine of the table
+| at 0x18386 (which sets a1 = format, the arguments, a3 = the next
+| continuation and a6 = its context) and prints its line.
+func 17548 node_status_next
+func 17554 node_status_next_1
+note 175de
+| SHOW NODE STATUS item: node name and Ethernet address (+0x48, 6
+| bytes), format at 0x203ba.
+func 175de node_item_address
+note 17608
+| SHOW NODE STATUS item: LAT protocol version (+0x52, +0x53) and data
+| link frame size (+0x54), format at 0x203be.
+func 17608 node_item_protocol
+note 17632
+| SHOW NODE STATUS item: the node identification (+0x56 pointer, up to
+| 0x3f characters), format at 0x203c2.
+func 17632 node_item_ident
+note 1764e
+| SHOW NODE STATUS item: continues with sub_019b86 (a 0x22-byte context:
+| +4 port, +0xa context, +0x12 node, +0x1c = node_status_next, +0x20
+| cmd_flags).
+func 1764e node_item_counters
+note 17694
+| SHOW NODE STATUS item: the services offered by the node (+0x5c =
+| count), shown one per line by node_services_next from service_list.
+func 17694 node_item_services
+note 176f8
+| Continuation of the node services list: prints the next service of
+| service_list that the node (or a node-service block of +0x22) offers,
+| with its rating and state.
+func 176f8 node_services_next
+func 17704 node_services_next_1
+
+# ---- 0x17860-0x18000: SHOW SERVICES
+note 17860
+| SHOW SERVICES [name | LOCAL | ALL] [CHARACTERISTICS | STATUS |
+| SUMMARY]: with a name (cmd_flags bit 2) shows that service
+| (sub_01c340, 711 if unknown), else walks service_list.  cmd_flags:
+| bit 8 CHARACTERISTICS (or FULL), bit 0 STATUS, neither SUMMARY (header
+| 0x204f0); bit 1 LOCAL only.
+func 17860 show_services
+eol 1786a cmd_flags bit 2: a name given?
+func 17878 show_service_one
+func 17884 show_service_one_1
+eol 178b8 sub_01c340: find the service
+func 17954 show_services_all
+func 17960 show_services_all_1
+note 17a2a
+| Continuation of SHOW SERVICES: the next selected service of
+| service_list (LOCAL: entry +0x2b bit 0) in the chosen form, or the end.
+func 17a2a show_services_next
+func 17a36 show_services_next_1
+note 17b1c
+| One SHOW SERVICES SUMMARY line for service a0.
+func 17b1c service_summary_line
+func 17b28 service_summary_line_1
+note 17b7c
+| Starts the item display of service a0 (svc_display_items, 4 or 1
+| items, local services: 4).
+func 17b7c service_items_show
+func 17b88 service_items_show_1
+note 17c0e
+| Continuation of a service item display: calls the next routine of the
+| table at 0x1839a and prints its line.
+func 17c0e svc_display_items
+func 17c1a svc_display_items_1
+note 17ca0
+| Service item: the service name, format at 0x204ac.
+func 17ca0 svc_item_name
+note 17cae
+| Service item: the identification (up to 0x3f characters).
+func 17cae svc_item_ident
+func 17cba svc_item_ident_1
+note 17cde
+| Service item: the authorized ports (+0x2c bit mask), printed as a list
+| with ranges ("1-3, 5").
+func 17cde svc_item_ports
+func 17cea svc_item_ports_1
+note 17d68
+| Service item: the rating; for a remote service the rating that the
+| local node sees (node-service blocks of +0x22); bugcheck 0x229 when the
+| node is not found.
+func 17d68 svc_item_rating
+func 17d74 svc_item_rating_1
+eol 17dc8 bugcheck 0x229
+note 17dde
+| Service item: the enabled characteristics (+0x2b bits, names from the
+| table at 0x205c6/0x205ca).
+func 17dde svc_item_flags
+func 17dea svc_item_flags_1
+note 17e3a
+| SHOW SERVICE STATUS for service a0: the header and the nodes that offer
+| it with their ratings (show_svc_nodes_next).
+func 17e3a service_status_show
+func 17e46 service_status_show_1
+note 17f60
+| Continuation of SHOW SERVICE STATUS: the next node offering the
+| service.
+func 17f60 show_svc_nodes_next
+func 17f6c show_svc_nodes_next_1

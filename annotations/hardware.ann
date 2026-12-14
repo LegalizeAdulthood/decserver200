@@ -1,0 +1,98 @@
+#
+#  hardware.ann - DECserver 200 hardware addresses, shared by both images
+#
+# Copyright (c) 2026 Large Scale Systems Museum
+# By Dave McGuire <mcguire@lssmuseum.org>
+#
+# Annotations for the in-house tools (see docs/annotations.md).  The names
+# below are used by both src/bootrom.s and src/pr0801eng.s.
+#
+
+# Four MC68681 DUARTs (eight serial ports), each register on an odd byte.
+
+equ DUART0_MRA 100001 DUART 0 mode register 1/2 A
+equ DUART0_SRA_CSRA 100003 DUART 0 status A (read) / clock select A (write)
+equ DUART0_CRA 100005 DUART 0 command A (write)
+equ DUART0_RBA_TBA 100007 DUART 0 receive buffer A (read) / transmit buffer A (write)
+equ DUART0_IPCR_ACR 100009 DUART 0 input port change (read) / auxiliary control (write)
+equ DUART0_ISR_IMR 10000b DUART 0 interrupt status (read) / interrupt mask (write)
+equ DUART0_CUR_CTUR 10000d DUART 0 counter upper (read) / counter/timer upper preset (write)
+equ DUART0_CLR_CTLR 10000f DUART 0 counter lower (read) / counter/timer lower preset (write)
+equ DUART0_MRB 100011 DUART 0 mode register 1/2 B
+equ DUART0_SRB_CSRB 100013 DUART 0 status B (read) / clock select B (write)
+equ DUART0_CRB 100015 DUART 0 command B (write)
+equ DUART0_RBB_TBB 100017 DUART 0 receive buffer B (read) / transmit buffer B (write)
+equ DUART0_IVR 100019 DUART 0 interrupt vector
+equ DUART0_IP_OPCR 10001b DUART 0 input port (read) / output port configuration (write)
+equ DUART0_STARTC_SOPBC 10001d DUART 0 start counter (read) / set output port bits (write)
+equ DUART0_STOPC_ROPBC 10001f DUART 0 stop counter (read) / reset output port bits (write)
+
+equ DUART1_MRA 100021 DUART 1 mode register 1/2 A
+equ DUART1_SRA_CSRA 100023 DUART 1 status A (read) / clock select A (write)
+equ DUART1_CRA 100025 DUART 1 command A (write)
+equ DUART1_RBA_TBA 100027 DUART 1 receive buffer A (read) / transmit buffer A (write)
+equ DUART1_IPCR_ACR 100029 DUART 1 input port change (read) / auxiliary control (write)
+equ DUART1_ISR_IMR 10002b DUART 1 interrupt status (read) / interrupt mask (write)
+equ DUART1_CUR_CTUR 10002d DUART 1 counter upper (read) / counter/timer upper preset (write)
+equ DUART1_CLR_CTLR 10002f DUART 1 counter lower (read) / counter/timer lower preset (write)
+equ DUART1_MRB 100031 DUART 1 mode register 1/2 B
+equ DUART1_SRB_CSRB 100033 DUART 1 status B (read) / clock select B (write)
+equ DUART1_CRB 100035 DUART 1 command B (write)
+equ DUART1_RBB_TBB 100037 DUART 1 receive buffer B (read) / transmit buffer B (write)
+equ DUART1_IVR 100039 DUART 1 interrupt vector
+equ DUART1_IP_OPCR 10003b DUART 1 input port (read) / output port configuration (write)
+equ DUART1_STARTC_SOPBC 10003d DUART 1 start counter (read) / set output port bits (write)
+equ DUART1_STOPC_ROPBC 10003f DUART 1 stop counter (read) / reset output port bits (write)
+
+equ DUART2_MRA 100041 DUART 2 mode register 1/2 A
+equ DUART2_SRA_CSRA 100043 DUART 2 status A (read) / clock select A (write)
+equ DUART2_CRA 100045 DUART 2 command A (write)
+equ DUART2_RBA_TBA 100047 DUART 2 receive buffer A (read) / transmit buffer A (write)
+equ DUART2_IPCR_ACR 100049 DUART 2 input port change (read) / auxiliary control (write)
+equ DUART2_ISR_IMR 10004b DUART 2 interrupt status (read) / interrupt mask (write)
+equ DUART2_CUR_CTUR 10004d DUART 2 counter upper (read) / counter/timer upper preset (write)
+equ DUART2_CLR_CTLR 10004f DUART 2 counter lower (read) / counter/timer lower preset (write)
+equ DUART2_MRB 100051 DUART 2 mode register 1/2 B
+equ DUART2_SRB_CSRB 100053 DUART 2 status B (read) / clock select B (write)
+equ DUART2_CRB 100055 DUART 2 command B (write)
+equ DUART2_RBB_TBB 100057 DUART 2 receive buffer B (read) / transmit buffer B (write)
+equ DUART2_IVR 100059 DUART 2 interrupt vector
+equ DUART2_IP_OPCR 10005b DUART 2 input port (read) / output port configuration (write)
+equ DUART2_STARTC_SOPBC 10005d DUART 2 start counter (read) / set output port bits (write)
+equ DUART2_STOPC_ROPBC 10005f DUART 2 stop counter (read) / reset output port bits (write)
+
+equ DUART3_MRA 100061 DUART 3 mode register 1/2 A
+equ DUART3_SRA_CSRA 100063 DUART 3 status A (read) / clock select A (write)
+equ DUART3_CRA 100065 DUART 3 command A (write)
+equ DUART3_RBA_TBA 100067 DUART 3 receive buffer A (read) / transmit buffer A (write)
+equ DUART3_IPCR_ACR 100069 DUART 3 input port change (read) / auxiliary control (write)
+equ DUART3_ISR_IMR 10006b DUART 3 interrupt status (read) / interrupt mask (write)
+equ DUART3_CUR_CTUR 10006d DUART 3 counter upper (read) / counter/timer upper preset (write)
+equ DUART3_CLR_CTLR 10006f DUART 3 counter lower (read) / counter/timer lower preset (write)
+equ DUART3_MRB 100071 DUART 3 mode register 1/2 B
+equ DUART3_SRB_CSRB 100073 DUART 3 status B (read) / clock select B (write)
+equ DUART3_CRB 100075 DUART 3 command B (write)
+equ DUART3_RBB_TBB 100077 DUART 3 receive buffer B (read) / transmit buffer B (write)
+equ DUART3_IVR 100079 DUART 3 interrupt vector
+equ DUART3_IP_OPCR 10007b DUART 3 input port (read) / output port configuration (write)
+equ DUART3_STARTC_SOPBC 10007d DUART 3 start counter (read) / set output port bits (write)
+equ DUART3_STOPC_ROPBC 10007f DUART 3 stop counter (read) / reset output port bits (write)
+
+# Am7990 LANCE Ethernet controller.
+equ LANCE_RDP 100080 LANCE register data port
+equ LANCE_RAP 100082 LANCE register address port
+
+# Board registers, as named in the schematics (MP01827, Oct 1987).
+equ MODEM_DTR 1000a1 DTR outputs, bit n-1 = port n (DC7053B gate array)
+equ MODEM_DSRS 1000a3 DSRS (data signaling rate select, DB25 pin 23) outputs
+equ MODEM_DSR 1000a5 DSR inputs; reading clears the interrupt
+equ MODEM_DCD 1000a7 DCD inputs
+equ MODEM_RI 1000a9 RI inputs
+equ MODEM_SMI 1000ab SMI (speed mode indicate, DB25 pin 12) inputs
+equ CONFIG_LATCH 1000c1 configuration latch, 74LS273 (write only; shadowed in d7 in the ROM)
+
+# Nonvolatile RAM (a 2816A EEPROM), one byte on each odd address.
+equ NVRAM 080001 nonvolatile RAM: 2816A EEPROM, 2 KB (odd bytes)
+
+# Ethernet station address PROM, DEC format, one byte on each odd address.
+equ ENET_PROM 1c0001 Ethernet address PROM base (82S123)

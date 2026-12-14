@@ -1,0 +1,155 @@
+% diagnosis.tex - ds200sim manual: testing firmware, faults, messages,
+% traces and exit status
+
+\chapter{Testing and Diagnosis}
+\label{ch:diagnosis}
+
+\section{Manufacturing mode}
+\label{sec:mfg-mode}
+
+\opt{mfg-mode} sets the board's manufacturing mode strap.  The boot ROM then runs its self
+tests over and over, including the tests that need loopback connectors on the serial ports.
+Every port not given with \opt{port} gets a simulated loopback connector, and there is no
+console; the simulator says so when it starts.  For example, 300 simulated seconds of the test
+loop, with the LEDs reported:
+
+\begin{lstlisting}
+build/ds200sim --mfg-mode --nvram mfg.nvram --leds --seconds 300
+\end{lstlisting}
+
+In a test run of 400 simulated seconds the boot ROM completed 14 passes of all its self tests
+without a failure.  A failure logged in manufacturing mode stops the boot ROM in its failure
+loop (Section~\ref{sec:halts}).
+
+\section{Fault injection}
+\label{sec:faults}
+
+\opt{fault NAME} makes the simulated hardware faulty in one way, so that the firmware's
+handling of that fault can be seen.  The option can be given more than once.
+Table~\ref{tab:faults} lists the faults and what the boot ROM reported for each when it was
+tried.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lLL@{}}
+\toprule
+Name & Fault & Result when tried \\
+\midrule
+\code{prom-checksum} & A bad checksum in the Ethernet address PROM & Self test 12 fails with
+  code 2 (checksum mismatch) \\
+\code{rom-crc} & One bit of the boot ROM flipped & Self test 11 fails with code 1;
+  d2 = 0x28bf0d62, the stored CRC \\
+\code{no-transceiver} & Nothing comes back through the transceiver & 941 ``Transceiver
+  loopback error'', 942 ``Image load not attempted'', 950 \\
+\code{no-heartbeat} & No heartbeat (SQE) after a transmission & Self-test status bit 17 set \\
+\code{tick-timer} & The DUART1 timer never counts & Self test 09 fails with code 1 \\
+\code{nvram-checksum} & A corrupted server parameter byte (in memory only; the NVRAM file is
+  not changed) & 930 ``Server parameters checksum error'', 931 ``Factory-set server
+  parameters applied'' \\
+\bottomrule
+\end{tabularx}
+\caption{The faults that \opt{fault} injects}
+\label{tab:faults}
+\end{table}
+
+\section{When the boot ROM halts}
+\label{sec:halts}
+
+When a self test fails, the boot ROM logs the failure in the NVRAM and stops in one of its
+failure loops.  The simulator recognizes those loops, reports where the boot ROM stopped and
+the failure logged in the NVRAM, and stops with exit status~3:
+
+\begin{lstlisting}
+$ build/ds200sim --fault rom-crc --nvram ds200.nvram --seconds 60
+...
+ds200sim: the boot ROM halted at 18005c: a self test failed
+ds200sim: NVRAM error log: self test 11 failed, code 01,
+  d1 d0dc0e9b, d2 28bf0d62
+$ echo $?
+3
+\end{lstlisting}
+
+The loops it recognizes are those for an address error, an illegal instruction or another
+unexpected exception during the self tests, a failure of the CPU register test (01), a failed
+self test, and manufacturing mode with a failure logged.  \opt{keep-running} keeps the
+simulator running after such a halt, for example to look at the board with \opt{dump}.
+
+\section{Messages}
+\label{sec:messages}
+
+The simulator writes its own messages to standard error, each beginning ``\code{ds200sim: }'',
+so that they do not mix with the console port's output on standard output.  They report what
+it connected (TCP ports, pseudo-terminals, network interfaces), clients connecting and
+disconnecting, errors, the LEDs with \opt{leds}, and halts.
+
+\code{-v} (\opt{verbose}) adds detail: the console port chosen, each initialization of the
+LANCE, the MOP load host's activity, watchdog resets, RAM parity errors, ignored writes to the
+NVRAM, and, when the simulator stops, the simulated time, the NVRAM's error log, the self-test
+results the boot ROM left in memory, and the LEDs.  The LANCE reports are many during the self
+tests.
+
+\opt{log FILE} copies every message, including those \code{-v} would add, to \code{FILE},
+without the ``\code{ds200sim: }'' prefix, whether or not \code{-v} is given.  The file is
+created anew, replacing an earlier one, each time the simulator starts.
+
+\section{Instruction traces}
+\label{sec:trace}
+
+\opt{trace FILE} writes every instruction the CPU executes to \code{FILE}: the cycle count, the
+address and the disassembled instruction, one line each.
+
+\begin{lstlisting}
+         260 180e9c  movea.l A2, A3
+         266 180e9e  movea.l A3, A6
+         272 180ea0  cmpa.l  #$aaaaaaaa, A6
+\end{lstlisting}
+
+Traces are large, some 25~MB for each simulated second, so start them where they are needed
+with \opt{trace-from N} (a cycle count; 10000000 cycles are one simulated second) and limit the
+run with \opt{seconds} or \opt{cycles}.  An SDK program starts at about cycle 141000000 on a
+run with an NVRAM file that already holds the defaults; its first instruction, at 0x1600, is
+easy to find in a trace.
+
+\section{Memory dumps}
+\label{sec:dump}
+
+\opt{dump ADDR:LENGTH} prints memory, as the CPU would read it, to standard output when the
+simulator stops.  \code{ADDR} and \code{LENGTH} are hexadecimal; the dump starts at
+\code{ADDR} rounded down to a multiple of 16 and shows 16 bytes a line, as four 32-bit
+words:
+
+\begin{lstlisting}
+build/ds200sim --network mop --nvram ds200.nvram --seconds 30 \
+    --dump 5ff00:80 < /dev/null
+\end{lstlisting}
+
+\section{Exit status}
+\label{sec:exit-status}
+
+\begin{tabularx}{\textwidth}{@{}lL@{}}
+\toprule
+Status & Meaning \\
+\midrule
+0 & The simulator stopped: the time limit was reached, CTRL-] \code{q} was typed, or it
+  received SIGINT or SIGTERM.  Also after \opt{help} and \opt{version}. \\
+1 & A usage error: an unknown option, a bad value, or a bad configuration file. \\
+2 & A set-up error: a file that cannot be read or created (a ROM image, the load file, the
+  NVRAM file, the log or trace file), a TCP port in use, a pseudo-terminal or a network
+  interface that cannot be opened. \\
+3 & The boot ROM halted in a failure loop after a self-test failure (unless
+  \opt{keep-running} is given). \\
+\bottomrule
+\end{tabularx}
+
+\section{The project's tests}
+\label{sec:make-test}
+
+\code{make test}, from the top of the project tree, first proves that the firmware sources
+reproduce the original images (\code{make check}) and then runs \code{tests/regress.sh}, which
+uses the simulator to check the self tests, the MOP load to \code{Local>}, manufacturing mode,
+the injected faults, the SDK programs \code{HELLO.SYS} and \code{NETMON.SYS}, and logins
+through a TCP port and a pseudo-terminal.  The tests use only pipes, TCP sockets on 127.0.0.1
+and pseudo-terminals the simulator creates.  \code{tests/drive.py}, which runs the simulator
+with its console on pipes and follows a script of \code{expect}, \code{send}, \code{sleep} and
+\code{timeout} lines, is a starting point for automated tests of one's own.

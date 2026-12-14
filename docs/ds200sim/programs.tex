@@ -1,0 +1,72 @@
+% programs.tex - ds200sim manual: running SDK programs
+
+\chapter{Running SDK Programs}
+\label{ch:programs}
+
+The project's software development kit (\code{src/sdk/}, described in \code{docs/sdk.md} and in
+the design report) builds C programs that the DECserver~200's boot ROM loads and runs in
+place of the system image.  A program runs in the simulator just as it would on a unit: the
+boot ROM runs its self tests and loads the program from the built-in MOP load host, which
+serves the file given with \opt{load} under whatever name the unit asks for.
+
+\section{The example programs}
+
+\code{make} builds two examples, \code{build/HELLO.SYS} and \code{build/NETMON.SYS} (this needs
+the 68000 cross toolchain).  To run one:
+
+\begin{lstlisting}
+build/ds200sim --network mop --load build/HELLO.SYS --nvram ds200.nvram
+\end{lstlisting}
+
+\code{HELLO.SYS} prints its banner, the unit's Ethernet address, its memory (384~KB), its
+model and its load host; it echoes typed characters, shows the time on CTRL/T, and restarts the
+unit on CTRL/R, after which the boot ROM loads it again.  \code{NETMON.SYS} exercises the SDK's
+Ethernet library; give it some traffic to watch:
+
+\begin{lstlisting}
+build/ds200sim --network mop --network-noise 20 \
+    --load build/NETMON.SYS --nvram ds200.nvram
+\end{lstlisting}
+
+\section{Programs of one's own}
+
+A program directory made from the template, \code{src/examples/template/}, has a
+\code{make run} target that builds the program and runs it in the simulator:
+
+\begin{lstlisting}
+make run                            # NAME.SYS, with build/ds200.nvram
+make run SIMFLAGS=--realtime        # further options go in SIMFLAGS
+make run SIMFLAGS="--port 2=tcp:2302"
+\end{lstlisting}
+
+which is the same as, from the top of the project tree,
+
+\begin{lstlisting}
+build/ds200sim --network mop --load path/to/NAME.SYS \
+    --nvram path/to/build/ds200.nvram
+\end{lstlisting}
+
+The template's \code{README.md} covers this in more detail.
+
+\section{Things to know}
+
+\begin{itemize}
+\item The program's console (port~1) is the terminal; CTRL-] then \code{q} stops the
+  simulator.
+\item The program starts about 14 simulated seconds after power-up (near cycle 141000000), or
+  about a minute in on the first run with a new NVRAM file, while the boot ROM writes the
+  factory defaults.
+\item When the program returns from \code{main()} or calls \code{ds200\_restart()}, the boot
+  ROM tests and loads again.  The load file is read when the simulator starts: after rebuilding
+  the program, start the simulator again.
+\item An unexpected exception prints
+\begin{lstlisting}
+Exception: vector 0x..., PC 0x..., SR 0x...
+\end{lstlisting}
+  on the console and halts the program; the simulator keeps running.  The program's linker map
+  (\code{build/program.map} in the program directory) locates the PC; \opt{trace FILE}
+  \opt{trace-from 140000000} traces the program from its start, and \opt{dump ADDR:LENGTH}
+  shows memory when the simulator stops.
+\item \opt{seconds S} with standard input from \code{/dev/null} runs a program without a
+  terminal, for automated tests.
+\end{itemize}

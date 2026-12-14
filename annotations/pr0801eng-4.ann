@@ -1,0 +1,1044 @@
+#
+#  pr0801eng-4.ann - annotations for the system image, 0x10000-0x14000: serial port drivers (DUART receive and transmit interrupts, local-mode line editor, autobaud, break), port startup and banner, HELP display, SET PORT/SERVER parse actions
+#
+# Copyright (c) 2026 Large Scale Systems Museum
+# By Dave McGuire <mcguire@lssmuseum.org>
+#
+# Port blocks: a4 almost always points to a port block (one per serial
+# port, pointers in port_table at 0x950).  Offsets 0xe-0x99 are a
+# RAM copy of the port's 0x8c-byte NVRAM characteristics block, so the
+# characteristic byte index used by the parser (d2 in the SET PORT
+# actions) is the port block offset minus 0xe.  See summary.md.
+#
+
+# ---------------------------------------------------------------- RAM
+
+equ cmd_value fbe command parser: keyword value word
+equ help_request fc0 HELP: pointer to the active help request block
+equ help_topic 111e HELP: topic index (low byte) and flag bits
+equ rx_error_char 113e last character received with an error
+equ rx_error_report 1140 long: 0, error char, error code word
+equ rx_error_code 1142 receive error code: 3 framing 4 overrun 5 parity
+equ prompt_owner 1144 session that overrides the prompt target, or 0
+equ rx_framing_errors b3c all ports: framing errors
+equ rx_parity_errors b40 all ports: parity errors
+equ rx_overruns b44 all ports: overruns and lost characters
+equ login_password_len 853 login password length
+equ login_password 854 login password text
+equ login_attempt_limit 869 failed login attempts allowed (probably)
+equ local_prompt_len 89a length of the prompt text at local_prompt+3
+equ local_prompt 1122 LF CR LF and the prompt text (from 0x1123 without the LF)
+
+# ---------------------------------------------------------------- session command message stubs (end of the region-3 session commands)
+
+func 1004e sess_resume_report
+note 1004e
+| Asks sub_00c3a2 (via sess_select_session) to resume session number
+| 0x1f(a6) on port a0.  On success (d0 = 1), and when bit 5 of 0x111c was
+| set or bit 5 of 0x14(a0) is set, prints message 012 ("%L %IT %D
+| resumed") with the session name at 0x51(a6) and the number; then sets
+| bit 12 of cmd_flags.  a2 is the message argument list.
+eol 10060 bit 5: report resumption requested
+eol 10088 bit 12: command done (probably)
+func 10094 print_msg_717
+note 10094
+| Prints message 717 ("%IT %D not %I7") through cmd_print_msg.
+func 1009c print_msg_102
+note 1009c
+| Prints message 102 ("No other %IT(s) active") through cmd_print_msg_b.
+label 100a4 print_msg_712
+eol 100a4 "712- No %I3%I7"
+label 100ac print_msg_719
+eol 100ac "719- Insufficient resources to perform %IW"
+label 100b4 print_msg_770
+eol 100b4 "770- %IK%IW with %ME %KZ"
+label 100bc print_msg_712_b
+eol 100bc "712- No %I3%I7", through sub_00f7da
+func 100c4 cmd_print_msg
+note 100c4
+| Prints the message whose format is at a1, with the argument list at
+| msg_args, through sub_00f7b2 (sub_01be16).
+func 100ca cmd_print_msg_b
+note 100ca
+| The same as cmd_print_msg, through sub_00f7da (sub_01be0e).
+label 100d0 cmd_value_error
+eol 100d0 message 703 (value out of range?)
+func 100d6 sess_alloc_call
+note 100d6
+| Calls sub_00501a(d7, d0) (a buffer or block allocator, probably) in the
+| argument list convention.  Result as sub_00501a returns it.
+func 100f6 sess_free_call
+note 100f6
+| Calls sub_0050f0(a0, d0) (return block a0 to pool d0, probably).
+func 10116 sess_select_session
+note 10116
+| Calls sub_00c3a2(a0, d3): select session d3 of port a0 (it copies the
+| session's PASSALL/PASTHRU bits into 0x17b of the port).  Returns d0
+| (1 = success).
+
+# ---------------------------------------------------------------- HELP
+
+func 10136 help_start
+note 10136
+| HELP command: starts a help display.  Argument list: 4(a5) = the
+| port.  help_topic selects a topic from the topic table help_topic_table
+| (0x212dc); bit 14 of help_topic means "topic list only"; bit 15 means a
+| subtopic.  Allocates a 0x10-byte request block (sub_00f656): +0 the
+| topic text, +4 the port, +8 the next text, +0xc help_topic, +0xe
+| cmd_flags, and starts the paged output through sub_01be16 with
+| help_more_callback as the "page full" routine.  Returns carry set on
+| failure.
+func 10142 help_start_body
+note 10142
+| The body of help_start, which saves and restores the registers.
+eol 10152 table of topic text pointers
+eol 10168 skip the topic's two header bytes
+eol 1016c find the end of the topic name
+eol 10170 bit 14: list subtopics only
+eol 101ba msg_args+4 = 0x1014 (number argument?)
+eol 101c4 request block size
+eol 101e8 page-full callback
+eol 10226 remember the request in the port's help slot
+entry 1023c help_more_callback
+note 1023c
+| Callback of the paged HELP output: called with a0 = the request block
+| when a page is full or the text is done.  Saves the request, frees the
+| output block at 0xc(a0) and falls into help_continue.
+func 10250 help_continue
+note 10250
+| Continues a HELP display.  a0 = the request block (also saved in
+| help_request).  The text at 8(a0) is examined: 0x1e = end of the
+| topic (prompt for a topic or subtopic, or finish), 0x1c = more text
+| follows (print "Enter <CTRL/Z> to exit HELP or press <RET> to
+| continue..."), 0x1d = a subtopic list ("Additional help available
+| for:").  Otherwise prints the next text line whose level bits match the
+| request flags.  Fields of the port's local session a6 used: 0x14c bit 0
+| (waiting for <RET>), bit 1 (CTRL/Z seen), bit 2; 0x14e = the help slot.
+func 1025c help_continue_body
+note 1025c
+| The body of help_continue, which saves and restores the registers.
+eol 10282 0x1e: end of topic
+eol 1028a 0x1c: page break, ask for <RET>
+eol 10292 0x1d: subtopic list follows
+eol 102c8 bytes 0-0xf are level flags, skip them
+eol 103cc waiting for <RET> or <CTRL/Z>
+func 103f6 help_print
+note 103f6
+| Prints a counted string on port a4 with port_write_text.  If d0 is
+| nonzero, prints the "Topic?"/"Subtopic?" prompt string from 0x2120a
+| first, with a1 as the second argument; otherwise prints the counted
+| string at a1.
+
+# ---------------------------------------------------------------- serial port hardware setup
+
+func 1044c ports_init
+note 1044c
+| Initializes the eight port blocks for the hardware.  Argument list:
+| 4(a5) = a mask; bit n set marks port n+1 as absent (9(a4) = 1).  Sets
+| 0xa(a4) of each port to its DUART command register address (0x100005 +
+| 0x10 * (port - 1)) and programs the port with port_set_line.  Then
+| writes ACR = 0xc3 (baud rate set 2, timer from IP2, IP0/IP1 change
+| interrupts) and OPCR = 0xf4 (OP4-OP7 are the RxRDY and TxRDY outputs,
+| OP3 the counter/timer output) on all four DUARTs.  OP4-OP7 appear to
+| drive the board's interrupt vectoring: each port has its own receive
+| and transmit vector (0x68-0x6f and 0x48-0x4f, set up from the table at
+| 0x4e18).
+func 10458 ports_init_body
+note 10458
+| The body of ports_init, which saves and restores the registers.
+eol 10458 port_table
+eol 10474 0xa(a4) = this port's DUART CR address
+eol 10480 9(a4) = 1: port not present
+eol 104ac BRG set 2, timer IP2, IP0/IP1 interrupts
+eol 104cc OP4-7 = RxRDY/TxRDY outputs, OP3 = C/T
+func 104ee port_set_line
+note 104ee
+| Programs a port's DUART channel from its characteristics.  Argument
+| list: 4(a5) = the port block.  Does nothing for port type 9 (8(a4) =
+| 9) or for an absent port (9(a4) = 1).  Resets the receiver,
+| transmitter and MR pointer, then writes MR1 (parity from bits 2-3 of
+| 0xf(a4) through port_parity_modes, 7 or 8 bits from bit 4), MR2 (1 or 2
+| stop bits from bit 5) and CSR (the speed code at 0x8f(a4) when bit 3 of
+| 0x155(a4) is set, otherwise 0xe(a4)).  Then enables the receiver
+| (port_rx_request) and, if output is pending, the transmitter.
+func 104fa port_set_line_body
+note 104fa
+| The body of port_set_line, which saves and restores the registers.
+eol 104fe port type 9: no DUART channel
+eol 10508 absent port
+eol 10512 a0 = CR of the channel; MR at -4, CSR at -2
+eol 10516 CR: reset receiver
+eol 1051c CR: reset transmitter
+eol 10522 CR: reset MR pointer to MR1
+eol 10528 bits 2-3: parity
+eol 1053e bit 4: 8 bits per character
+eol 10550 MR1
+eol 10554 bit 5: two stop bits
+eol 1055c MR2: one stop bit
+eol 10564 MR2: two stop bits
+eol 1056a bit 3: use the alternate speed
+eol 10572 CSR = 0x8f(a4)
+eol 1057a CSR = speed code 0xe(a4)
+eol 10584 output pending (bit 1) or queued data?
+data 105a0 105a4 byte
+label 105a0 port_parity_modes
+eol 105a0 MR1 bits: none, mark, odd, even
+func 105a4 port_set_flow
+note 105a4
+| Derives a port's flow control state from its characteristics.
+| Argument list: 4(a5) = the port block.  0x17b bits 0-1 = bits 6-7 of
+| 0xf (input and output XON/XOFF flow control) when the flow control type
+| 0x10 is not 0; 0x154 = the modem signal set (5 for CTS/RTS, 4 for
+| DSR/DTR) unless bit 0 of 0x11 is set; the XON and XOFF characters
+| 0x17c-0x17f = 0x13, 0x11, 0x13, 0x11.
+func 105b0 port_set_flow_body
+note 105b0
+| The body of port_set_flow, which saves and restores the registers.
+eol 105b8 flow control type: 0 none
+eol 105c0 bit 6: input flow control (send XOFF)
+eol 105ce bit 7: output flow control (obey XOFF)
+eol 105e8 1: XON/XOFF
+eol 105f0 6: CTS/RTS
+eol 10600 7: DSR/DTR
+eol 1060e XON to send
+eol 10614 XOFF to send
+eol 1061a XON expected
+eol 10620 XOFF expected
+
+# ---------------------------------------------------------------- receive interrupts
+
+entry 10628 port1_rx_interrupt
+note 10628
+| Receive interrupt entries, one per port (vectors 0x68-0x6f): each loads
+| a4 with the port block and a0 with the channel's status register, and
+| jumps to the port's handler stub at 0x34c(a4), a "jmp abs.l" whose
+| target (0x34e(a4)) is one of rx_int_passall, rx_int_pasthru,
+| rx_int_interactive or rx_int_local_switch.  d0/a0/a4 are saved here and
+| restored by the handler, which returns with rte.
+entry 1063c port2_rx_interrupt
+entry 10650 port3_rx_interrupt
+entry 10664 port4_rx_interrupt
+entry 10678 port5_rx_interrupt
+entry 1068c port6_rx_interrupt
+entry 106a0 port7_rx_interrupt
+entry 106b4 port8_rx_interrupt
+func 106c8 port_rx_poll
+note 106c8
+| Runs the receive handler of port a4 as if from an interrupt (pushes SR
+| for the rte).  a0 = the channel's status register.
+entry 106d2 rx_int_local_switch
+note 106d2
+| Receive handler used while the port waits with only the local switch
+| character active (0x32 flag of the caller, probably during a session
+| start): reads the character, passes it to the message-mode filter when
+| 0xce(a4) is set, and acts on it only if it is the local switch
+| character (0x49) and the local switch is enabled (bit 0 of 0xf).
+eol 106d2 SR
+eol 106d4 RxRDY?
+eol 106dc break, framing, parity, overrun?
+eol 106e4 RB: the character
+eol 106e8 message (DC4/FS) mode?
+eol 106f2 local switch enabled?
+eol 106fa local switch character
+entry 10708 rx_int_passall
+note 10708
+| Receive handler for PASSALL sessions: every character goes into the
+| input buffer, no characters are interpreted.  Input buffer: 0x11e(a4)
+| = put pointer, 0x122 = count, 0x123 = limit, 0x124 bit 0 = data
+| available, 0x126 = pointer to the reader's wait flag; when the reader
+| is not waiting the session is signaled (event 0xb).
+eol 10724 a4 -> input buffer put pointer
+eol 1072a store the character
+eol 1072e count += 1
+eol 10730 limit <= count: buffer full
+eol 10734 data available
+eol 1073c reader already signaled?
+entry 1075a rx_int_pasthru
+note 1075a
+| Receive handler for PASTHRU sessions: XON and XOFF (0x17e, 0x17f)
+| are acted on, everything else is stored as in rx_int_passall.
+eol 10778 XOFF received
+eol 10780 XON received
+label 107b0 rx_int_local_mode
+label 107b4 rx_to_local_switch
+label 107b8 rx_to_session_switch
+label 107bc rx_to_xoff
+label 107c0 rx_to_xon
+label 107c4 rx_to_buffer_full
+entry 107d4 rx_int_interactive
+note 107d4
+| Receive handler for interactive ports (the normal case): checks the
+| local switch (0x49), forward switch (0x4a) and backward switch (0x4b)
+| characters and XON/XOFF, then stores the character in the input
+| buffer, or hands it to the local-mode line editor (rx_local_char) when
+| the port is in local mode (0xcd(a4) set).  Receive errors (SR bits
+| 4-7) go to rx_error.
+eol 107f0 local switch character
+eol 107f6 forward switch character
+eol 107fc backward switch character
+eol 1080e port in local mode?
+label 10844 rx_wake_reader
+eol 10846 0xbc(a4) = the session's process?
+eol 10850 mark the reader signaled
+eol 10858 event 0xb: input available
+label 10868 rx_error
+note 10868
+| A receive error (SR bits 4-7): the character is saved in rx_error_char.
+| In local mode, break and errors go to the line editor paths; otherwise
+| rx_error_count counts overrun (SR bit 4), parity (bit 5) and framing
+| (bit 6) errors per port (0x140, 0x144, 0x148) and in total; a received
+| break (bit 7) goes to rx_break.  The error is reported to the session
+| at task level through 0x342/0x344 (see port_tx_interrupt).
+label 1089a rx_local_char
+note 1089a
+| Local mode: decides what to do with a character typed at the
+| "Local>" prompt.  The local session block is at 0xc0(a4).
+label 10930 rx_spurious
+eol 10930 read RB, discard
+label 1093c rx_xoff
+note 1093c
+| XOFF received: if output flow control is in effect (0x17b bit 1, type
+| XON), stops output (0x118 bit 2).
+eol 10972 0x118 bit 2: output stopped by XOFF
+label 1097c rx_xon
+note 1097c
+| XON received: restarts output if anything is pending.
+label 109e6 rx_error_loopback
+label 10a32 rx_buffer_full
+note 10a32
+| The input buffer is full.  With input flow control (0x17b bit 0) an
+| XOFF is sent; with loss notification (bit 1 of 0xf) a bell is sent
+| (0x118 bit 5); the character is discarded and counted as lost (0x140
+| and rx_overruns).
+eol 10a64 error code 4: data lost
+eol 10a6a 0x342 bit 0: error report pending
+eol 10a9c drop the character
+eol 10ad0 send XOFF
+eol 10ad6 0x118 bit 6: control character to send
+label 10b24 rx_error_count
+eol 10b24 CR 0x40: reset error status
+eol 10b2a overrun
+eol 10b46 parity error
+eol 10b5e framing error
+eol 10b76 received break
+label 10bee rx_local_switch
+note 10bee
+| The local switch character was typed: switch the terminal to local
+| mode (rx_enter_local / rx_break_local), unless the port is configured
+| otherwise, in which case the character is stored as data.
+label 10c5c rx_session_switch
+note 10c5c
+| The forward or backward switch character was typed: requests a
+| session switch through the transmit side (0x118 bit 7, character in
+| 0xcc) when the port is at a prompt that allows it.
+label 10cf8 rx_line_editor
+note 10cf8
+| The local-mode line editor, for a session in state 1 (reading a
+| line, 0x97 of the local session a3).  Handles CTRL/U (0x15: line
+| deleted, terminator 2), CTRL/R (0x12: retype, 3), CR (1), CTRL/Z (0x1a:
+| 4), "?" (6, when help is active), DEL (0x7f) and control characters
+| (echoed as "^X").  Characters go into the line buffer at 0x98(a3) with
+| 0x95(a3) the echo count; when the line is complete 0x97 becomes 2 and
+| output is started to echo it.
+eol 10d24 CTRL/U
+eol 10d2a "^U"
+eol 10d48 "?" for help
+eol 10d58 CTRL/R
+eol 10d5e "^R"
+eol 10d72 CR ends the line
+eol 10d84 DEL
+eol 10da2 CTRL/Z
+eol 10dc6 echo "^" before the control character
+eol 10e0c retype the prompt
+eol 10e3c line buffer full?
+eol 10e40 force the line to end
+eol 10e74 state 2: line complete
+label 10e8a rx_int_exit
+
+# ---------------------------------------------------------------- transmit interrupts
+
+entry 10e90 port1_tx_interrupt
+note 10e90
+| Transmit interrupt entries, one per port (vectors 0x48-0x4f): a4 =
+| the port block, a0 = the channel's transmit buffer register; they go
+| to port_tx_interrupt.
+entry 10e9e port2_tx_interrupt
+entry 10eac port3_tx_interrupt
+entry 10eba port4_tx_interrupt
+entry 10ec8 port5_tx_interrupt
+entry 10ed6 port6_tx_interrupt
+entry 10ee4 port7_tx_interrupt
+entry 10ef2 port8_tx_interrupt
+func 10f00 port_tx_poll
+note 10f00
+| The transmit interrupt handler of a port, entered at port_tx_interrupt
+| by the interrupt stubs with a4 = the port block and a0 = the channel's
+| transmit buffer register (status register at -4(a0)), or here with SR
+| pushed for the rte.  In order: reports a pending receive error to the
+| session (0x342/0x344, sub_00a224, at level 3); sends a pending XON or
+| XOFF (0x118 bit 6, character 0x12c); stops while XOFF is in effect
+| (0x118 bit 2); handles bell (0x118 bit 5), session switch (bit 7),
+| echo of the local-mode line (bit 1), and output data (bit 0: buffer at
+| 0x112, index 0x116, length 0x117).  When nothing is left to send it
+| disables the transmitter (port_tx_stop) and wakes the writer.
+label 10f02 port_tx_interrupt
+eol 10f02 receive error report pending?
+eol 10f08 run at level 3 for the report
+eol 10f3a error code/character from rx_error
+eol 10f5e back to level 5
+eol 10f66 TxRDY?
+eol 10f6e XON/XOFF to send?
+eol 10f7a TB
+eol 10f7c sent XOFF: input stopped
+eol 10f9c output stopped by XOFF?
+eol 10fbe bell, echo or switch pending?
+eol 10fd2 0x118 bit 0: output data pending
+eol 10fda 0x116 index, 0x117 length
+eol 10ffe send the next character
+eol 11060 previous character was DC4?
+eol 11068 DC4: escape, next character + 0x40
+eol 110a4 send CAN
+eol 11216 send BEL
+eol 11224 0x118 bit 7: switch character pending
+eol 11232 local switch?
+eol 11240 DEL: received break
+eol 11254 0x48 bits 2-3: BREAK, bits 0-1: ACCESS
+eol 1127a BREAK REMOTE: send it to the session
+eol 112b8 backward switch
+eol 112c0 forward switch
+eol 112de prompt "Local> " from local_prompt
+eol 112ec prompt for port type 9
+eol 1131c forward switch: next session
+eol 11338 backward switch: previous session
+eol 11372 0x125 bit 2: banner/login pending
+eol 11382 retype in progress?
+eol 1138c echo index/count at 0x94/0x95
+eol 11398 echo done
+eol 113a4 state 3: output buffer
+eol 113b6 call the buffer's completion routine
+eol 113c6 free the buffer
+eol 113fc DEL in the echo text: erase
+eol 114ae send the echo character
+eol 114e2 message mode output buffer 0x336
+eol 11558 echo finished: the line state
+eol 1155e state 1: still reading
+eol 11562 state 2: line complete
+eol 1156c terminator 2: CTRL/U
+eol 11586 0x84: line buffer limit
+eol 115ca back to the interactive handler
+eol 115de terminator 3: CTRL/R
+eol 1162a terminator 6: "?"
+eol 11642 terminator 4: CTRL/Z
+eol 1164c 0x124 bit 6: username prompt
+eol 11654 username from the port name 0x4c
+eol 116e8 bugcheck 0x220: bad line terminator
+eol 1170a 0x124 bit 5: password prompt
+eol 11718 0x14b bit 7: first attempt
+eol 11736 compare with the login password
+eol 1174a fold lower case to upper case
+eol 1175e xor with the password character
+eol 11762 equal except for case?
+eol 11770 password accepted: local mode
+eol 117fa bugcheck 0x227: bad line state
+func 1180a echo_erase
+note 1180a
+| Erase processing for DEL in the echo text at a2 (the local session's
+| line).  Removes the deleted character from the line buffer and builds
+| the erase sequence in the retype buffer at 0x13b(a3): "\b \b" (from
+| echo_erase_text) on video terminals (bit 1 of 0x14), or "\" and the
+| deleted character on hardcopy terminals.  Returns d0 > 0 if there is
+| something to send.
+func 11816 echo_erase_body
+note 11816
+| The body of echo_erase, which saves and restores the registers.
+eol 11924 "\b \b"
+
+# ---------------------------------------------------------------- message (DC4 ... FS) mode
+
+func 11960 rx_message_filter
+note 11960
+| Receive filter used when 0xce(a4) is set (a framed message mode on the
+| port; its purpose is not certain).  d0 = the received character.
+| XON/XOFF pass.  DC4 (0x14) starts a record and FS (0x1c) ends it; the
+| record bytes (at most 0x84) are collected in the buffer at 0x196(a4),
+| alternating between 0x19a and 0x21f, and a completed record starts the
+| transmitter.  Returns carry set if the caller is to store the character
+| as data, carry clear if it was consumed.
+eol 11966 XON
+eol 1196c XOFF
+eol 1198a DC4: start of record
+eol 119c0 FS: end of record
+eol 11a3e control character from "@"-"_"
+
+# ---------------------------------------------------------------- autobaud, port startup, banner, login
+
+func 11ae2 port_hangup
+note 11ae2
+| Called when a port's line drops (break or loss of a signal), probably.
+| Unless the local session has bit 2 of 0x130 set or the port's ACCESS
+| is REMOTE/NONE: restores the port's characteristics from NVRAM
+| (port_load_params), restarts autobaud if enabled, reprograms the
+| channel and goes on to port_login_check.
+func 11aee port_hangup_body
+note 11aee
+| The body of port_hangup, which saves and restores the registers.
+eol 11b04 ACCESS LOCAL or DYNAMIC only
+eol 11b32 port no longer active in 0x8e9
+eol 11b56 autobaud enabled?
+func 11b9a port_login_check
+note 11b9a
+| Starts a login on port a4 (local session a3).  Without the login
+| password requirement (bit 3 of 0x14 clear) enters local mode at once
+| (count it, state 1, banner pending, start output).  Otherwise, after
+| login_attempt_limit failed attempts, logs the port out (port_logout);
+| else prompts for the password with the string at 0x137ae ("%", CR,
+| BEL, "#").
+eol 11ba0 0x14 bit 3: login password required
+eol 11ba8 too many failed attempts?
+eol 11be0 0x124 bit 5: reading the password
+func 11c2c local_mode_count
+note 11c2c
+| Counts a port entering local mode: 0x14c(a4) and the counters at
+| 0xb18/0xb1a, with their peaks in 0xb19/0xb1b (probably current and
+| highest numbers of users).
+func 11c38 local_mode_count_body
+note 11c38
+| The body of local_mode_count, which saves and restores the registers.
+func 11c86 autobaud
+note 11c86
+| Autobaud: called for each character received while autobaud is
+| running (0x124 bit 4), d0 = the character, a0 = the CR register.  The
+| character as received at the trial speed selects the next speed from
+| autobaud_table_a (0x160c) or autobaud_table_b (0x1626): pairs of
+| (received byte, CSR code), 0xff ends.  When the speed is right a CR
+| (8 bits, no parity) or 0x8d (7 bits, even parity) sets the character
+| format.  After four failures it starts over at the first speed.
+| Returns carry clear when autobaud is done, carry set otherwise.
+func 11c92 autobaud_body
+note 11c92
+| The body of autobaud, which saves and restores the registers.
+eol 11cae CR: 8 bits, no parity
+eol 11cc2 CR with parity bit: 7 bits even
+eol 11cfc first trial speed table
+eol 11d0a second trial speed table
+eol 11d2a 0x78 framing pattern?
+eol 11d84 CSR: new speed
+func 11d92 port_load_params
+note 11d92
+| Loads a port's characteristics into 0xe-0x99 of its port block.
+| Argument list: 4(a5) = the port block.  The 0x8c bytes come from the
+| factory defaults in the boot ROM (0x180000 + the word at 0x5ffa0) if
+| bit (port + 2) of 0x8da is set (NVRAM block bad), otherwise from the
+| port's NVRAM block (0x80179 + 0x118 * (port - 1), odd bytes).  Then
+| derives the flow control state (port_set_flow), copies the
+| authorized groups (0x6e) to the current groups (0x9a), gives an unnamed
+| port the name "PORT_n", flags the port for a service rating update, and
+| restarts autobaud (9600, 8 bits) if it is enabled (bit 3 of 0x15).
+func 11d9e port_load_params_body
+note 11d9e
+| The body of port_load_params, which saves and restores the registers.
+eol 11dc6 port block bad: use ROM defaults
+eol 11dca boot ROM
+eol 11dd0 offset of the default port block
+eol 11dde NVRAM port blocks (0x80001 + 0x178)
+eol 11dee every other byte
+eol 11e10 authorized groups -> current groups
+eol 11e2c 0x4c: name length in the high nibble
+eol 11e36 length 6
+eol 11e3a "PORT_"
+eol 11e50 the port digit
+eol 11e66 at interrupt level: defer
+eol 11e92 0x15 bit 3: autobaud
+eol 11ea0 first trial speed
+eol 11eac CR: reset MR pointer
+eol 11ebe MR1: 8 bits, no parity
+func 11ec6 port_banner
+note 11ec6
+| Starts a new local-mode login on port a4 (after the line is ready):
+| prints the banner "DECserver 200 Terminal Server V3.3A (BL40) - LAT
+| V5.1" (preceded by a screen clear on video terminals, bit 2 of 0x14)
+| and the server identification, then "Please type HELP if you need
+| assistance" and "Enter username> ".  With a dedicated service (bit 1
+| of 0x15) the session is started instead.  When the username prompt is
+| answered (0x124 bit 6), "HELP" starts help, otherwise the username (at
+| most 16 characters) is stored at 0x5d(a4) and the prompt is issued
+| (port_prompt).
+func 11ed2 port_banner_body
+note 11ed2
+| The body of port_banner, which saves and restores the registers.
+eol 11ee8 0x88: cancel the port's timer?
+eol 11efe answer to "Enter username>"?
+eol 11f30 0x15 bit 1: dedicated service
+eol 11f7a "BL40": the software version
+eol 11f80 0x14 bit 2: clear the screen first
+eol 11f9a server identification
+eol 11fea now reading the username
+eol 12018 "HELP"?
+eol 1203c run the HELP command
+eol 1207a username -> 0x5d(a4)
+func 120d2 port_write_format
+note 120d2
+| Prints the format string a1 on port a4 with the argument list a0,
+| through sub_01be16.
+func 120f4 port_prompt
+note 120f4
+| Issues the "Local>" prompt on port a4.  First reports "memory error in
+| server/port parameters, defaults in effect" (0x1f011, 0x1f03a) when
+| bit 0 (server) or bit (port + 2) of 0x8da is set.  Then, for a port
+| with an automatic or dedicated connection, starts the connection;
+| otherwise prints the prompt (local_prompt) with port_write_text.
+func 12100 port_prompt_body
+note 12100
+| The body of port_prompt, which saves and restores the registers.
+eol 1210a 0x8da: NVRAM blocks in error
+eol 1211c server parameters bad
+eol 12154 this port's parameters bad
+func 1217a port_prompt_defaults_msg
+note 1217a
+| Prints the "defaults in effect" line a2 (if any) after CR LF.
+eol 121b6 0x12 bit 4: message mode port?
+eol 121ee 0x15 bit 2: autoconnect?
+eol 12212 pool 0x3b700
+eol 12244 pool 0x30b00
+entry 12374 port_msgmode_callback
+func 12380 port_msgmode_done
+note 12380
+| Completion of the message-mode start: frees the block a0 (pool 0x54700)
+| and calls sub_01d300 for the port at 0xc(a0).
+func 123c2 port_logout
+note 123c2
+| Logs out port a4 (argument list 4(a5)): clears the local session's
+| state and either hands the port to the message-mode code (sub_01d330),
+| or to the session layer (sub_00d66c), or finishes at once
+| (port_logout_finish).
+func 123ce port_logout_body
+note 123ce
+| The body of port_logout, which saves and restores the registers.
+func 12440 port_logout_request
+note 12440
+| Requests a logout of port 4(a5) unless one is already in progress
+| (0x12d bit 7).
+func 1244c port_logout_request_body
+note 1244c
+| The body of port_logout_request, which saves and restores the registers.
+func 1245a port_logout_finish
+note 1245a
+| Finishes a logout of port 4(a5): stops the sessions, waits for output
+| to drain (timer callback port_logout_drain), reloads the port's
+| characteristics (port_load_params), clears the line and local session
+| state and reprograms the channel.
+func 12466 port_logout_finish_body
+note 12466
+| The body of port_logout_finish, which saves and restores the registers.
+eol 124fc wait for the output to drain
+eol 12542 0x155 bit 1: transmitter allowed
+eol 12570 timer: 0x52 ticks
+entry 1268a port_logout_drain
+func 12696 port_logout_drain_body
+note 12696
+| The body of port_logout_drain, which saves and restores the registers.
+func 126a2 session_send_break
+note 126a2
+| Sends a break to the current session (BREAK REMOTE): through
+| sub_01afd4 for a special session, otherwise by signaling event 9 to
+| the session's circuit with 0x48 = 2.
+func 126ae session_send_break_body
+note 126ae
+| The body of session_send_break, which saves and restores the registers.
+func 1270c port_write_text_as
+note 1270c
+| Like port_write_text, but writes as the session 8(a5) (prompt_owner).
+| Argument list: 4(a5) = the port, 8(a5) = the session, 0xc(a5) =
+| text, 0x10(a5) = length.
+func 12768 port_write_text
+note 12768
+| Writes a text to port a4 through its local session's line editor:
+| argument list 4(a5) = the port, 8(a5) = the text, 0xc(a5) = its length
+| (with one argument the prompt local_prompt is used), 0x10(a5) = an
+| optional second text.  The text becomes the session's prompt (0x7a =
+| address, 0x79 = length) and is echoed (echo_start).
+func 12774 port_write_text_body
+note 12774
+| The body of port_write_text, which saves and restores the registers.
+eol 12818 prompt prefix buffer at 0x1056
+func 12858 session_queue_output
+note 12858
+| Queues the buffer 8(a5) for output on the session (0xc(a5), or the
+| port's current session) of port 4(a5).  If the session is idle the
+| buffer is started at once (output_buffer_start); otherwise it is
+| appended to the session's queue at 0x88 (sub_005268).
+func 12864 session_queue_output_body
+note 12864
+| The body of session_queue_output, which saves and restores the registers.
+func 128e4 port_output_check
+note 128e4
+| Checks whether port a4 has anything to send.  Returns carry set (and
+| the transmitter stopped) if not, carry clear if output is pending.  In
+| message mode it scans the port's eight session slots (0xf2-0x111) for
+| one with output, round robin.
+func 128f0 port_output_check_body
+note 128f0
+| The body of port_output_check, which saves and restores the registers.
+eol 1296e eight session slots
+func 12ad8 output_next_buffer
+note 12ad8
+| After the echo or a buffer has been sent: starts the next queued
+| output buffer of the current session (0x88), or the retype of the
+| prompt, or sets the line state to 0.
+func 12ae4 output_next_buffer_body
+note 12ae4
+| The body of output_next_buffer, which saves and restores the registers.
+func 12b3a session_credit_update
+note 12b3a
+| Message mode: returns input credits to the session's circuit when the
+| local buffer has room (sub_01dcdc), or reports the session (sub_01dfe6).
+func 12b46 session_credit_update_body
+note 12b46
+| The body of session_credit_update, which saves and restores the registers.
+func 12be6 session_report_status
+note 12be6
+| Calls sub_01dfe6(port a4, the session number 0xe(a3), session a3).
+func 12bf2 session_report_status_body
+note 12bf2
+| The body of session_report_status, which saves and restores the registers.
+func 12c18 msgmode_output_start
+note 12c18
+| Starts output of a message-mode buffer a0 on port a4: "#" (0x23) ends
+| message mode (0x119 bit 0); the characters ":", "=" and "+" (0x137bf)
+| are sent directly; other records are copied to 0x2a5(a4) and a reply
+| timer (0xc8) is started.
+func 12c24 msgmode_output_start_body
+note 12c24
+| The body of msgmode_output_start, which saves and restores the registers.
+entry 12ce2 session_timer_callback
+func 12cee session_timer_callback_body
+note 12cee
+| The body of session_timer_callback, which saves and restores the registers.
+func 12d1c output_buffer_start
+note 12d1c
+| Starts sending the output buffer a0 (length at 0x11, data at 0x13) on
+| session a3 of port a4: state 3, echo pointer 0x90, buffer 0x84.
+func 12dce echo_start
+note 12dce
+| Starts echoing the session's prompt (0x7a, length 0x79) and the
+| optional prefix 0x80 from the line buffer: state 4.  A prompt that
+| starts with "%" is not counted as a new line.
+func 12dda echo_start_body
+note 12dda
+| The body of echo_start, which saves and restores the registers.
+func 12e76 session_resume_port
+note 12e76
+| Makes session 0xc(8(a5)) the current session of port 4(a5): resets the
+| input buffer from the session's buffer at 0x11a, chooses the receive
+| handler for the session mode (PASSALL, PASTHRU or interactive), and
+| restarts output.
+func 12e82 session_resume_port_body
+note 12e82
+| The body of session_resume_port, which saves and restores the registers.
+eol 12ed6 0x17b bit 2: PASSALL
+eol 12ee8 0x17b bit 3: PASTHRU
+func 12f44 port_xoff_clear
+note 12f44
+| Clears an XOFF condition (0x118 bit 2) on port a4 and restarts output
+| if anything is pending.
+func 12f74 session_output_start
+note 12f74
+| Starts output of a session's data on its port: argument list 4(a5) =
+| the session block (0x8 = port, 0xc = local session, 0x26 = buffer,
+| 0x270-0x27e output descriptor).
+func 130c4 port_drain_wait
+note 130c4
+| Waits for the transmitter to drain before a line change: chooses a
+| delay from port_drain_delays by the speed code (low nibble of 0xe) and
+| starts a 0x35 timer with port_drain_callback.
+func 130d0 port_drain_wait_body
+note 130d0
+| The body of port_drain_wait, which saves and restores the registers.
+data 13128 13144 byte
+label 13128 port_drain_delays
+eol 13128 count-1, field offset, (speed, ticks) pairs
+entry 13144 port_drain_callback
+func 13150 port_drain_callback_body
+note 13150
+| The body of port_drain_callback, which saves and restores the registers.
+func 131f2 port_send_xon
+note 131f2
+| Sends XON on port 4(a5) when XON/XOFF flow control is in effect;
+| otherwise raises the modem signals (sub_00dffe).
+
+# ---------------------------------------------------------------- DUART receiver/transmitter control
+
+func 13226 port_rx_request
+note 13226
+| Requests the receiver of port a4 (0x159 bit 0) and enables it if the
+| port allows it (0x155 bit 0).
+func 13236 port_rx_enable
+note 13236
+| Enables the receiver of port a4 (CR = 1); 0x159 bit 2 = receiver on.
+eol 1323c CR: enable receiver
+func 1324c port_tx_request
+note 1324c
+| Requests output on port a4 (0x159 bit 1) and enables the transmitter
+| unless it is blocked (0x125 bit 3, or 0x155 bit 1 clear, or output is
+| stopped by XOFF).
+func 13264 port_tx_start
+note 13264
+| Enables the transmitter of port a4 unless output is stopped by XOFF.
+func 13276 port_tx_kick
+note 13276
+| Requests output on port a4 and enables the transmitter (CR = 5) even if
+| output is stopped by XOFF, to send a control character.  If this is the
+| console port (0x864), sets bit 4 of 0x5ff48.
+eol 13296 CR: enable receiver and transmitter
+eol 132ae flag in the ROM parameter block?
+entry 132bc port_rx_off
+note 132bc
+| Withdraws the receiver request and disables the receiver.
+func 132c2 port_rx_disable
+note 132c2
+| Disables the receiver of port a4 (CR = 2).
+eol 132c8 CR: disable receiver
+func 132d8 port_tx_stop
+note 132d8
+| Withdraws the output request and disables the transmitter.
+func 132de port_tx_disable
+note 132de
+| Disables the transmitter of port a4 (CR = 8).
+eol 132e6 CR: disable transmitter
+func 1330c port_enter_local
+note 1330c
+| Switches port a4 from its session to local mode: saves the input
+| count, sets the local session state 1, selects rx_int_interactive and
+| disconnects or signals the session as needed.
+entry 133fe port_break_received_ipl
+note 133fe
+| Calls port_break_received at interrupt level 5 (called through a
+| pointer from 0x1d9f2).
+func 13414 port_break_received
+note 13414
+| A break was received on port a4 (a0 = its local session): records it
+| as the character 0x7f in 0xcc and requests the session switch or BREAK
+| processing through the transmit side.
+func 13428 port_switch_to_local
+note 13428
+| The local switch or a break in local mode (a0 = the local session):
+| unless the session is already being left or is in a state that ignores
+| it, marks the session for a switch to local mode (0x12f bit 3, 0x12e
+| bits 6 and 3), or goes to port_local_request.
+func 13478 port_break_local
+note 13478
+| BREAK LOCAL processing (a0 = the local session): depending on the BREAK
+| and ACCESS settings in 0x48, requests the switch to local mode at the
+| transmit side (0x118 bit 7, or 0x158 bit 7 of a background session).
+func 134c6 port_local_request
+note 134c6
+| Requests a switch to local mode on port a4 (a0 = the local session),
+| except on a port with a dedicated service (bit 1 of 0x15), and kicks the
+| transmitter to carry it out.
+func 13502 port_send_break
+note 13502
+| Sends a break on port 4(a5): disables the channel's TxRDY interrupt
+| output (OPCR), starts the break (CR 5, 0x60) and a 0x31 timer of 0x1c
+| ticks (port_break_end).  In message mode calls sub_01df4c instead.
+func 1350e port_send_break_body
+note 1350e
+| The body of port_send_break, which saves and restores the registers.
+eol 1354c channel A or B: OP6 or OP7
+eol 13574 keep OP3 for the C/T output?
+eol 13584 OPCR
+eol 13592 CR: start break
+entry 135ca port_break_end
+note 135ca
+| Timer callback: ends the break (CR 0x70), disables the transmitter
+| and starts a 0x32 timer of 0xb ticks (port_break_done).
+func 135d6 port_break_end_body
+note 135d6
+| The body of port_break_end, which saves and restores the registers.
+eol 135de CR: stop break
+func 1361c port_break_done
+note 1361c
+| Timer callback: restores OPCR = 0xf4 after a break.
+func 13628 port_break_done_body
+note 13628
+| The body of port_break_done, which saves and restores the registers.
+func 13670 port_set_channel_mode
+note 13670
+| Sets the channel mode bits (MR2 bits 6-7: normal, echo, local or
+| remote loopback) of port 4(a5) to 8(a5), keeping the stop bits, then
+| re-enables the receiver if it was on.
+eol 13692 CR: reset receiver
+eol 13698 read MR1 to reach MR2
+func 136bc copy_prompt_text
+note 136bc
+| Copies the text a1 to a0 for a prompt, counting in d1, with the
+| optional "\", "^" and "@" escapes processed when help is active (0x14c
+| bit 7).
+func 136c8 copy_prompt_text_body
+note 136c8
+| The body of copy_prompt_text; it loops by branching to itself.
+data 13712 137c4 byte
+label 13712 echo_erase_text
+eol 13712 "\b \b", then data (DEL, BEL?)
+label 13718 banner_clear_text
+label 13726 banner_text
+label 1375e banner_ident_format
+label 13763 banner_help_text
+label 1378d username_prompt_text
+label 137a0 local_prompt_text_lf
+label 137a1 local_prompt_text
+eol 137a1 CR LF "Local> " (9 bytes)
+label 137aa ctrl_u_echo
+label 137ac ctrl_r_echo
+label 137ae password_prompt_text
+label 137b6 help_keyword
+label 137ba port_name_prefix
+label 137bf msgmode_direct_chars
+
+# ---------------------------------------------------------------- SET/DEFINE PORT and SERVER parse actions
+
+entry 137c4 set_port_access
+note 137c4
+| Parse action of SET/DEFINE PORT ACCESS {LOCAL|REMOTE|NONE|DYNAMIC}:
+| the access code (cmd_flags bits 0-1: 0 LOCAL, 1 REMOTE, 2 NONE,
+| 3 DYNAMIC) goes into bits 0-1 of characteristic 0x3a (port 0x48), with
+| checks against the port's state; bit 7 of characteristic 6 (0x14) is
+| derived from it.
+func 137d0 set_port_access_body
+note 137d0
+| The body of set_port_access, which saves and restores the registers.
+eol 137e6 characteristic 7 (port 0x15)
+eol 137ee characteristic 0x3a (port 0x48)
+entry 13884 set_port_enable_flag
+note 13884
+| Parse action for ENABLED/DISABLED port options: bit 3 of
+| characteristic 7 (port 0x15, AUTOBAUD), bit 2 of characteristic 7
+| (probably AUTOCONNECT; disabling it also clears the sessions' autoconnect
+| flag 0x4a bit 2) or bit 4 of characteristic 0x3a (port 0x48),
+| selected by cmd_flags bits 2-3.
+func 13890 set_port_enable_flag_body
+note 13890
+| The body of set_port_enable_flag, which saves and restores the registers.
+entry 13904 set_port_break
+note 13904
+| Parse action of SET PORT BREAK {LOCAL|REMOTE|DISABLED}: bits 2-3 of
+| characteristic 0x3a (port 0x48): 0 LOCAL, 4 REMOTE, 8 DISABLED.
+func 13910 set_port_break_body
+note 13910
+| The body of set_port_break, which saves and restores the registers.
+entry 13938 set_port_character_size
+note 13938
+| Parse action of SET PORT CHARACTER SIZE {7|8}: bit 4 of characteristic
+| 1 (port 0xf).  Other numbers give message 703.
+func 13944 set_port_character_size_body
+note 13944
+| The body of set_port_character_size, which saves and restores the registers.
+entry 13982 set_port_flag_12_6
+note 13982
+| Parse action: sets or clears (by cmd_flags bit 14) bit 6 of
+| characteristic 4 (port 0x12).  The keyword is not identified.
+func 1398e set_port_flag_12_6_body
+note 1398e
+| The body of set_port_flag_12_6, which saves and restores the registers.
+entry 139be set_session_mode
+note 139be
+| Parse action of SET SESSION {PASSALL|PASTHRU|INTERACTIVE}: stores the
+| mode in bits 0-1 of the current session's 0x1d and bits 2-3 of the
+| port's 0x17b, then informs the session layer (sub_00a4f0).
+func 139ca set_session_mode_body
+note 139ca
+| The body of set_session_mode, which saves and restores the registers.
+entry 13a3a set_port_switch
+note 13a3a
+| Parse action of SET PORT {LOCAL|FORWARD|BACKWARD} SWITCH {char|NONE}:
+| characteristic 0x3b, 0x3c or 0x3d (port 0x49, 0x4a, 0x4b) = the
+| character (sub_0152d8) or 0; LOCAL also sets bit 0 of characteristic 1.
+func 13a46 set_port_switch_body
+note 13a46
+| The body of set_port_switch, which saves and restores the registers.
+entry 13aa0 set_port_flag_14
+note 13aa0
+| Parse action: sets or clears bit 4, 5 or 6 (cmd_flags bits 1-2) of
+| characteristic 6 (port 0x14).  The keywords are not identified.
+func 13aac set_port_flag_14_body
+note 13aac
+| The body of set_port_flag_14, which saves and restores the registers.
+entry 13aec set_port_flow_control
+note 13aec
+| Parse action of SET PORT FLOW CONTROL {XON|CTS|DSR|ENABLED|DISABLED}:
+| characteristic 2 (port 0x10) = 0 none, 1 XON/XOFF, 6 CTS/RTS, 7
+| DSR/DTR.  CTS and DSR need modem control hardware (bit 3 of 0xc84),
+| otherwise message 761 ("hardware does not support ... signals").
+func 13af8 set_port_flow_control_body
+note 13af8
+| The body of set_port_flow_control, which saves and restores the registers.
+entry 13b50 set_port_flow_direction
+note 13b50
+| Parse action of SET PORT {INPUT|OUTPUT} FLOW CONTROL (probably):
+| bit 6 or 7 (cmd_flags bit 10) of characteristic 1 (port 0xf).
+func 13b5c set_port_flow_direction_body
+note 13b5c
+| The body of set_port_flow_direction, which saves and restores the registers.
+func 13b86 set_port_store_line
+note 13b86
+| Stores characteristic d2 = d0 and, for SET (not DEFINE, 0x111a bit 1),
+| reapplies the flow control state of the port (port_set_flow).
+entry 13bbc set_port_groups
+note 13bbc
+| Parse action of SET/DEFINE PORT [AUTHORIZED] GROUPS {list|ALL}
+| {ENABLED|DISABLED}: sets or clears the group bits of the range
+| 0x114c-0x114e in the 256-bit maps at characteristic 0x61 (authorized
+| groups, port 0x6f) or 0x8d (current groups, port 0x9b), recomputes the
+| map length (0x60 or 0x8c), limits the current groups to the authorized
+| ones (port_groups_limit) and flags a service rating update.
+func 13bc8 set_port_groups_body
+note 13bc8
+| The body of set_port_groups, which saves and restores the registers.
+func 13d30 port_groups_limit
+note 13d30
+| Current groups &= authorized groups (characteristics 0x8d and 0x61,
+| 32 bytes), unless the command is for the server (cmd_flags bit 15).
+func 13d3c port_groups_limit_body
+note 13d3c
+| The body of port_groups_limit, which saves and restores the registers.
+entry 13d6c set_server_timer
+note 13d6c
+| Parse action of SET/DEFINE SERVER timers (probably): CIRCUIT TIMER
+| 30-200 (server characteristic 0; also sets the derived values 0x8fa,
+| 0x8fc, 0x900 from 1000 / timer), MULTICAST TIMER 10-180 (1; 0x8fe),
+| and two others at 0x5c (1-120) and 0x5f (10-180), selected by
+| cmd_flags bits 0, 2 and 3.  The number is in cmd_number.
+func 13d78 set_server_timer_body
+note 13d78
+| The body of set_server_timer, which saves and restores the registers.
+entry 13e74 set_port_logout_flag
+note 13e74
+| Parse action: bit 5 or 7 (cmd_flags bit 6) of characteristic 0x3a
+| (port 0x48); probably the logout options (INACTIVITY / DSR LOGOUT).
+func 13e80 set_port_logout_flag_body
+note 13e80
+| The body of set_port_logout_flag, which saves and restores the registers.
+entry 13eb0 set_port_loss_notification
+note 13eb0
+| Parse action of SET PORT LOSS NOTIFICATION (probably): bit 1 of
+| characteristic 1 (port 0xf), which makes a lost input character ring
+| the bell.
+func 13ebc set_port_loss_notification_body
+note 13ebc
+| The body of set_port_loss_notification, which saves and restores the registers.
+entry 13ee4 set_port_flag_12_4
+note 13ee4
+| Parse action: bit 4 of characteristic 4 (port 0x12), which conflicts
+| with bits 0 and 1 of characteristic 7 (message 762).  For SET it starts
+| or stops the port's message mode (sub_01d300 / sub_01d330).
+func 13ef0 set_port_flag_12_4_body
+note 13ef0
+| The body of set_port_flag_12_4, which saves and restores the registers.
+entry 13f84 set_port_flag_12_4_dead
+eol 13f84 not reached
+entry 13fec set_port_flag_14_3
+note 13fec
+| Parse action: bit 3 of characteristic 6 (port 0x14), the login
+| password requirement (see port_login_check).
+func 13ff8 set_port_flag_14_3_body
+note 13ff8
+| The body of set_port_flag_14_3, which saves and restores the registers.

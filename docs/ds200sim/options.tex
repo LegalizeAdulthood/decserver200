@@ -1,0 +1,154 @@
+% options.tex - ds200sim manual: the command line options and the
+% configuration file
+
+\chapter{Command Line Options}
+\label{ch:options}
+
+\begin{lstlisting}
+build/ds200sim [options]
+\end{lstlisting}
+
+Every option has a long name; \code{-v} is the only short one.  An option's value follows it as
+the next argument or after an equals sign (\opt{memory 384} or \opt{memory=384}).  The
+simulator takes no arguments other than options.  \opt{help} lists the options and stops.
+
+Numbers given to \opt{cycles} and \opt{trace-from} are decimal (a leading \code{0} changes
+nothing), or hexadecimal after \code{0x}.  \opt{seconds} takes a decimal number, which may have
+a fraction.  The addresses and lengths of \opt{dump} are hexadecimal, without \code{0x}.  Other
+numbers are decimal.  A value that is not a number of the right kind, or is out of range, is
+refused with a message naming it.
+
+\section{Hardware}
+
+\begin{description}[style=nextline,leftmargin=2em]
+\item[\opt{rom-even FILE}, \opt{rom-odd FILE}] The boot ROM images, the even-byte and
+  odd-byte EPROMs, each 16~KB.  The defaults are \code{images/273E5.BIN} and
+  \code{images/272E5.BIN}, or the installed copies when those are not there
+  (Section~\ref{sec:install}).
+\item[\opt{nvram FILE}] Keep the NVRAM (the 2816A EEPROM, 2~KB) in \code{FILE}.  The file is
+  created if it does not exist, and every write the firmware makes goes to it at once.  Without
+  this option the NVRAM starts erased and its contents are lost at exit.  See
+  Chapter~\ref{ch:nvram}.
+\item[\opt{ethernet ADDRESS}] The station address in the Ethernet address PROM, written
+  \code{AA-BB-CC-DD-EE-FF} or \code{AA:BB:CC:DD:EE:FF} (default \code{08-00-2B-1D-20-01}).  A
+  multicast address (one whose first byte is odd) is refused.  On a real LAN, choose an address
+  no other station uses (Section~\ref{sec:eth}).
+\item[\opt{memory KB}] The amount of RAM: 256, 384 or 512 (default 384; 512 with
+  \opt{router}, unless this option is also given).  The boot ROM supports 384~KB (with the
+  server strap) and 512~KB; with 256~KB, or as a router with 384~KB, its self test~03 fails, as
+  it would on such a board.  PR0801ENG.SYS runs only with 384~KB: with 512~KB it bugchecks.
+\item[\opt{router}] Strap the board as a DECrouter~200 instead of a DECserver~200.
+\item[\opt{dec423}] The DEC423 build of the board, which has no modem control gate array.
+\item[\opt{mfg-mode}] Manufacturing mode: the boot ROM's self tests repeat forever.  Every
+  port not given with \opt{port} gets a simulated loopback connector, and there is no console.
+  See Section~\ref{sec:mfg-mode}.
+\item[\opt{reset-switch}] Hold the reset switch during the first simulated second: the boot
+  ROM restores the NVRAM's factory default settings.  The simulator does this by itself when
+  the NVRAM is erased.
+\item[\opt{no-heartbeat}] The transceiver gives no heartbeat (SQE) after a transmission.
+\item[\opt{no-modem-signals}] Do not assert DSR and DCD on connected ports.  This does not
+  apply to serial devices, whose own signals are used (Section~\ref{sec:serial}).
+\item[\opt{fault NAME}] Inject a fault.  The names are \code{prom-checksum},
+  \code{rom-crc}, \code{no-transceiver}, \code{no-heartbeat}, \code{tick-timer} and
+  \code{nvram-checksum}; the option may be given more than once.  See
+  Section~\ref{sec:faults}.
+\end{description}
+
+\section{Connections}
+
+\begin{description}[style=nextline,leftmargin=2em]
+\item[\opt{network KIND}] What the simulated Ethernet is connected to:
+  \code{none} (the default: a transceiver, and no network beyond it), \code{mop} (the
+  built-in MOP load host), \code{tap:NAME} (an existing Linux TAP interface) or
+  \code{eth:NAME} (an Ethernet interface itself, through a raw socket on Linux or a BPF
+  device on MacOS X; needs root).  See
+  Chapter~\ref{ch:network}.
+\item[\opt{network-noise N}] Add \code{N} frames a second (0 to 10000) of other stations'
+  traffic to the network: broadcasts, LAT and MOP multicasts, and unicasts to other stations,
+  as on a busy LAN.
+\item[\opt{load FILE}] The file the built-in MOP load host serves (default
+  \code{images/PR0801ENG.SYS}, or the installed copy when that is not there).  It is read when
+  the simulator starts.
+\item[\opt{console BACKEND}] Connect the console port to \code{BACKEND} (default
+  \code{stdio}; \code{none} for no console).  The console port is the one the NVRAM names, or
+  port~1 when the NVRAM is erased.
+\item[\opt{port N=BACKEND}] Connect port \code{N} (1 to 8) to \code{BACKEND}.  For the
+  console port, this overrides \opt{console}.  The option may be given once for each port.
+\end{description}
+
+The backends of \opt{console} and \opt{port} are described in Chapter~\ref{ch:lines}:
+
+\begin{tabularx}{\textwidth}{@{}lL@{}}
+\toprule
+Backend & Connection \\
+\midrule
+\code{stdio} & The simulator's standard input and output (one port only). \\
+\code{tcp:PORT} & A TCP listener on 127.0.0.1:\code{PORT}, raw bytes, one client at a time. \\
+\code{pty} & A new pseudo-terminal; its name is printed. \\
+\code{serial:DEVICE[,local]} & A serial device on the host, such as \code{/dev/ttyUSB0}. \\
+\code{loopback} & A simulated loopback connector. \\
+\code{none} & Nothing connected. \\
+\bottomrule
+\end{tabularx}
+
+\section{Running}
+
+\begin{description}[style=nextline,leftmargin=2em]
+\item[\opt{realtime}] Keep simulated time to the wall clock (Section~\ref{sec:speed}).
+\item[\opt{cycles N}] Stop after \code{N} CPU cycles (the simulated clock is 10~MHz, so
+  10000000 cycles are one simulated second).
+\item[\opt{seconds S}] Stop after \code{S} simulated seconds.  \opt{cycles} and \opt{seconds}
+  set the same limit; the last one given counts.
+\item[\opt{keep-running}] Do not stop when the boot ROM halts in one of its failure loops
+  (Section~\ref{sec:halts}).
+\item[\opt{leds}] Report the front panel LEDs on standard error when they change
+  (Section~\ref{sec:leds}).
+\item[\opt{trace FILE}] Write an instruction trace to \code{FILE} (Section~\ref{sec:trace}).
+\item[\opt{trace-from N}] Start the trace at cycle \code{N}.
+\item[\opt{log FILE}] Copy the simulator's messages, including those that \opt{verbose} would
+  show, to \code{FILE}, which is replaced at each start (Section~\ref{sec:messages}).
+\item[\opt{dump ADDR:LENGTH}] When the simulator stops, print \code{LENGTH} bytes of memory
+  from \code{ADDR}, both hexadecimal (Section~\ref{sec:dump}).
+\item[\code{-v}, \opt{verbose}] More messages (Section~\ref{sec:messages}).
+\item[\opt{config FILE}] Read options from \code{FILE} (Section~\ref{sec:config}).
+\item[\opt{help}] Show the list of options and stop.
+\item[\opt{version}] Show ``\code{ds200sim}'' and the version, and stop.
+\end{description}
+
+\section{The configuration file}
+\label{sec:config}
+
+\opt{config FILE} reads options from a file, so that a set-up can be kept and reused.  The
+file holds the same long options, one per line, without the leading dashes (the dashes are
+allowed but not needed).  The value follows the option's name after spaces, tabs or an equals
+sign.  A \code{\#} begins a comment that runs to the end of the line, and blank lines are
+ignored.  For example:
+
+\begin{lstlisting}
+# A unit on the built-in load host, two extra ports
+network mop
+nvram ds200.nvram
+realtime
+port 2=tcp:2302
+port 3=pty
+fault = no-heartbeat     # an equals sign may separate the value
+\end{lstlisting}
+
+\begin{lstlisting}
+build/ds200sim --config unit.cfg
+\end{lstlisting}
+
+The rules:
+
+\begin{itemize}
+\item The configuration file is read before the options on the command line, wherever
+  \opt{config} appears among them; options on the command line are then applied, so they
+  override settings with a single value.  Options that may be repeated (\opt{port} for different
+  ports, \opt{fault}) add to those of the file.
+\item \opt{config} may be given more than once; the files are read in order.  A \code{config}
+  line inside a configuration file is ignored.
+\item File names in the file are relative to the current directory, not to the file.
+\item Because \code{\#} starts a comment, a value cannot contain one.
+\item An unknown option, a missing value or a bad value stops the simulator with a message
+  naming the file and line (\code{ds200sim: unit.cfg:3: bad option ...}) and exit status~1.
+\end{itemize}

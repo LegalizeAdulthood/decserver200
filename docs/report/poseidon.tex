@@ -1,0 +1,57 @@
+% poseidon.tex - chapter: the POSEIDON specification
+
+\chapter{The Design Specification}
+\label{ch:poseidon}
+
+DEC's Component Product Specification ``POSEIDON Terminal Server Software'', version~4.0, is the
+design document of the software that became the DECserver's.  POSEIDON was the development name.
+Its cover is dated 17~October 1984, but its change history gives version~4.0, the ``Phase~1''
+version, as 17~October 1983, and its copyright and associated documents are all of 1982--83; the
+cover date is probably a typing error.  It was issued by Richard~S. Bailey, the software project
+leader, and approved by Steve Seufert, Jeff Lew and Ray Gruda, the POSEIDON project engineer.  The
+required ship date was the first quarter of 1985.
+
+\section{What it confirms}
+
+\begin{itemize}
+\item The memory layout: the ROM at \code{0x180000} with the diagnostics at its bottom and the
+  loader above, the nonvolatile parameters at \code{0x80000}, and at the top of RAM an
+  ``initialization RAM'' and a ``crash/trap area'', the ancestors of the parameter block.
+\item The NVRAM server block's first fields (circuit timer, keep-alive timer, server number,
+  server type, name), blocks that each end with a checksum, and a small block of diagnostic
+  parameters between the server block and the port blocks.
+\item The load sequence exactly as the ROM performs it, ending with a ``dummy PARAMETER LOAD WITH
+  TRANSFER ADDRESS''; the dump sequence; the console messages; CTRL/P after a failed load; no
+  load after a failed external loopback.
+\item Restoring the factory parameters by holding the reset switch at power-up; the LED on for
+  good, blinking for a non-fatal failure, off for a fatal one.
+\item ODT, ``a functional subset of the RSX-11 ODT'', and the decision to keep it out of customer
+  documentation.
+\item The names of the SYSTEM~ID fields 100--106, and DEC's version notation, in which ``Y'' or
+  ``BL'' marks a base level: BL18 and BL40 are base levels.
+\item Numbered messages, all English text in one place, and the language in the file name.
+\item An RSX-style image, patched on the host, with a small header.
+\item The LAT circuit and slot states and types, credits and round-robin slot selection.
+\end{itemize}
+
+\section{Where the product differs}
+
+The plan was for a 68000 at 7.35~MHz with 16~KB of ROM, 128~KB of RAM and 512 bytes of NVRAM,
+and for loaded software of under 32~KB; the product has a 10~MHz processor, 32~KB of ROM, 256 to
+512~KB of RAM, 2~KB of EEPROM and a 190~KB image.  The 16-byte location became a 40-byte
+identification and many parameters were added.  Some defaults changed (keep-alive 30 to 20
+seconds, two stop bits to one, dump disabled to enabled).  The draft numbers the LAT Stop and
+Reject slots the other way round from LAT~5.1, which the code follows.  Remote console support,
+BOOT verification, dual-speed modems, the ring indicator and session management are not in the
+specification; ``dial-out and modem speed select are not supported''.  The planned image names
+were PS0801ENG (no modem control), PS0802ENG (modem control) and PS0803ENG (``Reverse
+POSEIDON'', a planned server for hosts without LAT); the product has one image, PR0801ENG.
+
+\section{History}
+
+The non-privileged commands were to match DEC's ROM-based ``Voyager'' terminal server, and the
+privileged ones were patterned after DECnet's NCP.  Host software was planned for VAX/VMS,
+RSX-11M and M-PLUS, and TOPS-20.  If memory ran short, the MONITOR command, the ANSI local mode,
+two-level HELP and the server name and location were to be dropped; all of them shipped.  The
+terms of 1983, ``host'', ``terminal'', LOGOFF, SHOW HOSTS, ``\code{PRIV\_LOCAL>}'', became node,
+service, port, LOGOUT, SHOW NODES and SHOW SERVICES, and ``\code{Local>}''.

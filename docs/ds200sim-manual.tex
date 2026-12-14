@@ -1,0 +1,96 @@
+% ds200sim-manual.tex - ds200sim, the DECserver 200 simulator: user manual
+%
+% Copyright (c) 2026 Large Scale Systems Museum
+% By Dave McGuire <mcguire@lssmuseum.org>
+%
+% Built by an explicit make target (pdflatex, three passes, in docs/).
+% The chapters are in docs/ds200sim/.
+
+\documentclass[11pt,letterpaper,twoside,openright]{book}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{mathpazo}
+\usepackage[scaled=0.86]{beramono}
+\usepackage{microtype}
+\usepackage[margin=2.6cm,bindingoffset=0.6cm]{geometry}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{tcolorbox}
+\usepackage{listings}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black]{hyperref}
+
+\definecolor{accent}{RGB}{28,60,120}
+
+\input{version.tex}
+
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,keepspaces=true,
+  frame=none,xleftmargin=2em}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\opt}[1]{\texttt{-{}-#1}}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\newtcolorbox{note}{colback=blue!4!white,colframe=accent,left=6pt,right=6pt,top=4pt,bottom=4pt,title=Note,fonttitle=\bfseries\small}
+\newtcolorbox{caution}{colback=red!4!white,colframe=red!60!black,left=6pt,right=6pt,top=4pt,bottom=4pt,title=Caution,fonttitle=\bfseries\small}
+
+\titleformat{\chapter}[display]{\normalfont\huge\bfseries\color{accent}}{\chaptertitlename\ \thechapter}{14pt}{\Huge}
+\titleformat{\section}{\normalfont\Large\bfseries\color{accent}}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\normalfont\large\bfseries}{\thesubsection}{0.8em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[LE]{\small\textsc{\leftmark}}
+\fancyhead[RO]{\small\textsc{\rightmark}}
+\fancyfoot[LE,RO]{\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+
+\setlength{\parskip}{0.4em}
+\setlength{\parindent}{0pt}
+\setlist{itemsep=0.2em,topsep=0.3em}
+\setlength{\emergencystretch}{1.5em}
+
+\title{ds200sim}
+\author{Dave McGuire}
+
+\begin{document}
+
+\frontmatter
+\begin{titlepage}
+\centering
+\vspace*{4cm}
+{\Huge\bfseries\color{accent} ds200sim}\\[0.4cm]
+{\LARGE A DECserver 200 Simulator}\\[1.2cm]
+{\Large User Manual}\\[0.6cm]
+{\large Version \dsversion}\\
+\vfill
+{\large Large Scale Systems Museum}\\[0.2cm]
+By Dave McGuire\\[1.5cm]
+{\small Copyright \copyright\ 2026 Large Scale Systems Museum. Distributed under the BSD license.}
+\end{titlepage}
+
+\tableofcontents
+
+\mainmatter
+
+\input{ds200sim/introduction}
+\input{ds200sim/building}
+\input{ds200sim/starting}
+\input{ds200sim/options}
+\input{ds200sim/lines}
+\input{ds200sim/network}
+\input{ds200sim/nvram}
+\input{ds200sim/diagnosis}
+\input{ds200sim/programs}
+\input{ds200sim/examples}
+\input{ds200sim/limits}
+\input{ds200sim/credits}
+
+\end{document}
